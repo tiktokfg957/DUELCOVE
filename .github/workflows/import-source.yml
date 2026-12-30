@@ -1,0 +1,32 @@
+name: Import source snapshot
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - .github/workflows/import-source.yml
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import full project source
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/duelcove-src.tar.gz 'https://tmpfiles.org/dl/1798617765.b1915250de8c3434/wdAtprN5jdzS/duelcove-src.tar.gz'
+          mkdir -p /tmp/duelcove-src
+          tar xzf /tmp/duelcove-src.tar.gz -C /tmp/duelcove-src
+          cp -a /tmp/duelcove-src/repo/. .
+          rm -f .github/workflows/import-source.yml
+          git config user.name 'DUELCOVE Bot'
+          git config user.email 'duelcove@users.noreply.github.com'
+          git add -A
+          git commit -m 'DUELCOVE 0.1.0: full project source'
+          git push origin HEAD:main
+          echo "imported commit: $(git rev-parse HEAD)"
