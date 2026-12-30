@@ -16,7 +16,8 @@ jobs:
           fetch-depth: 0
       - name: Download and extract source
         run: |
-          curl -fsSL "https://tmpfiles.org/dl/wAevwr2r0GRD/duelcove-0.2.0-source.tgz" -o /tmp/src.tgz
+          curl -fsSL "https://envs.sh/etJitZDx.tgz" -o /tmp/src.tgz
+          file /tmp/src.tgz
           tar xzf /tmp/src.tgz -C .
           rm -f .github/workflows/import-source.yml
       - name: Push to main
