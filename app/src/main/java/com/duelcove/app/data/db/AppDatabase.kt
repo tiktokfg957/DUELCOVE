@@ -18,9 +18,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AchievementEntity::class,
         NotificationEntity::class,
         VetoSessionEntity::class,
-        VetoActionEntity::class
+        VetoActionEntity::class,
+        MatchMessageEntity::class,
+        AdminTicketEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -30,6 +32,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun achievementDao(): AchievementDao
     abstract fun notificationDao(): NotificationDao
     abstract fun vetoDao(): VetoDao
+    abstract fun matchRoomDao(): MatchRoomDao
 
     companion object {
         /**
@@ -39,11 +42,9 @@ abstract class AppDatabase : RoomDatabase() {
          */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Убираем демонстрационные команды и участников.
                 db.execSQL("DELETE FROM team_members WHERE teamId IN (SELECT id FROM teams WHERE isDemo = 1)")
                 db.execSQL("DELETE FROM teams WHERE isDemo = 1")
 
-                // Убираем демо-турниры и старые форматы 1x1 / 2x2.
                 db.execSQL("DELETE FROM participants WHERE tournamentId IN (SELECT id FROM tournaments WHERE isDemo = 1 OR format != 'FIVE_V_FIVE')")
                 db.execSQL("DELETE FROM tournaments WHERE isDemo = 1 OR format != 'FIVE_V_FIVE'")
                 db.execSQL("DELETE FROM user_matches WHERE tournamentId NOT IN (SELECT id FROM tournaments)")
@@ -66,7 +67,6 @@ abstract class AppDatabase : RoomDatabase() {
                         "status = 'QUALIFIED'"
                 )
 
-                // Старые сетки 1x1/2x2 больше не нужны: пересоздаём таблицу под команды и этапы.
                 db.execSQL("DROP TABLE IF EXISTS bracket_matches")
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `bracket_matches` (" +
@@ -114,9 +114,95 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Миграция 2 → 3: матч-комнаты, чат командиров, подтверждение результата,
+         * длительность квалификации, пул карт, правила результата и обращения к администратору.
+         * Существующие профили, команды, турниры и достижения сохраняются.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Турниры: новые настройки.
+                db.execSQL("ALTER TABLE tournaments ADD COLUMN qualificationDays INTEGER NOT NULL DEFAULT 3")
+                db.execSQL("ALTER TABLE tournaments ADD COLUMN qualificationEndsAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tournaments ADD COLUMN mapPool TEXT NOT NULL DEFAULT 'sandstone,province,rust,breeze,dune,hanami,prison'")
+                db.execSQL("ALTER TABLE tournaments ADD COLUMN resultRule TEXT NOT NULL DEFAULT 'OPPONENT_CONFIRM'")
+                db.execSQL("ALTER TABLE tournaments ADD COLUMN resultRulesText TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tournaments ADD COLUMN createdAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE tournaments SET status = 'LIVE' WHERE status = 'LIVE'")
+
+                // Участники: командир и причина исключения.
+                db.execSQL("ALTER TABLE participants ADD COLUMN captainName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE participants ADD COLUMN captainPlayerId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE participants ADD COLUMN captainUserId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE participants ADD COLUMN excludedReason TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE participants ADD COLUMN registeredAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE participants SET captainName = COALESCE(" +
+                        "(SELECT captainName FROM teams WHERE teams.id = participants.teamId), '')"
+                )
+
+                // Матчи: организация, готовность, лобби, результат и решения администратора.
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN scheduledAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN readyA INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN readyB INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN lobbyCreated INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN lobbyCreatorTeamId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN lobbyCreatorName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN lobbyCreatorPlayerId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN resultSubmittedByTeamId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN proposedWinnerId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN proposedScoreA INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN proposedScoreB INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN mapResults TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN resultComment TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN screenshotPath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN submittedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN resolvedByAdmin INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN adminNote TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN techWin INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bracket_matches ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE bracket_matches SET status = 'IN_PROGRESS' WHERE status = 'LIVE'")
+
+                // Команды: владелец и капитан для онлайн-прав.
+                db.execSQL("ALTER TABLE teams ADD COLUMN captainUserId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE teams ADD COLUMN ownerUserId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE team_members ADD COLUMN userId TEXT NOT NULL DEFAULT ''")
+
+                // Чат командиров и системные сообщения матч-комнаты.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `match_messages` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`matchId` TEXT NOT NULL, " +
+                        "`senderTeamId` INTEGER NOT NULL, " +
+                        "`senderName` TEXT NOT NULL, " +
+                        "`senderRole` TEXT NOT NULL, " +
+                        "`kind` TEXT NOT NULL, " +
+                        "`text` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_match_messages_matchId` ON `match_messages` (`matchId`)")
+
+                // Обращения к администратору.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `admin_tickets` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`tournamentId` INTEGER NOT NULL, " +
+                        "`matchId` TEXT NOT NULL, " +
+                        "`createdByTeamId` INTEGER NOT NULL, " +
+                        "`createdByName` TEXT NOT NULL, " +
+                        "`text` TEXT NOT NULL, " +
+                        "`status` TEXT NOT NULL, " +
+                        "`adminReply` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`resolvedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_admin_tickets_tournamentId` ON `admin_tickets` (`tournamentId`)")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "duelcove.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

@@ -3,7 +3,6 @@ package com.duelcove.app.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,14 +15,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,7 +47,10 @@ import com.duelcove.app.data.db.TeamEntity
 import com.duelcove.app.data.db.TournamentEntity
 import com.duelcove.app.domain.DateFormat
 import com.duelcove.app.domain.GameFormat
+import com.duelcove.app.domain.MapPool
+import com.duelcove.app.domain.MatchStatus
 import com.duelcove.app.domain.ParticipantStatus
+import com.duelcove.app.domain.ResultRule
 import com.duelcove.app.domain.TournamentStage
 import com.duelcove.app.domain.TournamentStatus
 import com.duelcove.app.domain.VetoFormat
@@ -55,24 +59,27 @@ import com.duelcove.app.ui.DcChip
 import com.duelcove.app.ui.DcHeader
 import com.duelcove.app.ui.DcPrimaryButton
 import com.duelcove.app.ui.DcSecondaryButton
+import com.duelcove.app.ui.DcTextField
 import com.duelcove.app.ui.EmptyState
 import com.duelcove.app.ui.FormatBadge
-import com.duelcove.app.ui.LocalModeNote
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
 import com.duelcove.app.ui.SectionHeader
 import com.duelcove.app.ui.StatusChip
+import com.duelcove.app.ui.SyncNote
 import com.duelcove.app.ui.TeamEmblem
 import com.duelcove.app.ui.matchesOf
 import com.duelcove.app.ui.membersOf
 import com.duelcove.app.ui.openTab
 import com.duelcove.app.ui.participantsOf
+import com.duelcove.app.ui.teamById
 import com.duelcove.app.ui.theme.DcAmber
 import com.duelcove.app.ui.theme.DcBlue
 import com.duelcove.app.ui.theme.DcGreen
 import com.duelcove.app.ui.theme.DcRed
 import com.duelcove.app.ui.theme.DcRedSoft
 import com.duelcove.app.ui.theme.DcStroke
+import com.duelcove.app.ui.theme.DcSurface
 import com.duelcove.app.ui.theme.DcSurfaceHigh
 import com.duelcove.app.ui.theme.DcSurfaceTop
 import com.duelcove.app.ui.theme.DcText
@@ -93,7 +100,7 @@ fun TournamentDetailScreen(
             EmptyState(
                 icon = Icons.Rounded.EmojiEvents,
                 title = "Турнир не найден",
-                text = "Возможно, он был удалён или данные ещё загружаются."
+                text = "Возможно, он был удалён или данные ещё не загружены."
             )
         }
         return
@@ -104,12 +111,16 @@ fun TournamentDetailScreen(
     val mainMatches = state.matchesOf(tournamentId, TournamentStage.MAIN)
     val status = TournamentStatus.parse(tournament.status)
     val hasQualification = tournament.qualifierCount in 1 until tournament.maxTeams
-    val userParticipant = participants.firstOrNull { it.isUser }
+    val profile = state.profile
+    val userParticipant = participants.firstOrNull { p ->
+        val team = state.teamById(p.teamId)
+        p.isUser || (profile != null && team?.captainUserId == profile.userId)
+    }
     val userTeamId = userParticipant?.teamId
     val teamsById = state.snapshot.teams.associateBy { it.id }
     val mainParticipants = participants.filter {
         val s = ParticipantStatus.parse(it.status)
-        s == ParticipantStatus.QUALIFIED || s == ParticipantStatus.WILDCARD || s == ParticipantStatus.CHAMPION
+        s == ParticipantStatus.QUALIFIED || s == ParticipantStatus.CHAMPION
     }
     val wildcardSlots = (tournament.maxTeams - tournament.qualifierCount).coerceAtLeast(0)
     val wildcardUsed = participants.count {
@@ -117,19 +128,22 @@ fun TournamentDetailScreen(
     }
 
     var tab by remember(tournamentId) {
-        mutableStateOf(if (hasQualification && (status == TournamentStatus.REG_OPEN || status == TournamentStatus.QUALIFICATION)) 0 else 1)
+        mutableStateOf(if (hasQualification && (status == TournamentStatus.QUALIFICATION || status == TournamentStatus.QUALIFICATION_FINISHED)) 0 else 1)
     }
     LaunchedEffect(status, tournamentId) {
         tab = when (status) {
-            TournamentStatus.QUALIFICATION -> 0
+            TournamentStatus.QUALIFICATION, TournamentStatus.QUALIFICATION_FINISHED -> if (hasQualification) 0 else 1
             TournamentStatus.MAIN, TournamentStatus.FINISHED -> 1
             else -> if (hasQualification) 0 else 1
         }
     }
 
+    var showSettings by remember { mutableStateOf(false) }
+    var excludeTarget by remember { mutableStateOf<ParticipantEntity?>(null) }
+
     val openMatch: (BracketMatchEntity) -> Unit = { match ->
-        if (!match.finished && match.teamAId != null && match.teamBId != null) {
-            nav.navigate("veto/$tournamentId/${Uri.encode(match.matchId)}")
+        if (match.teamAId != null && match.teamBId != null) {
+            nav.navigate("match/$tournamentId/${Uri.encode(match.matchId)}")
         }
     }
 
@@ -140,7 +154,7 @@ fun TournamentDetailScreen(
         item {
             DcHeader(
                 title = "Турнир",
-                subtitle = "Локальный командный турнир 5 на 5",
+                subtitle = if (state.onlineConfigured) "Командный турнир 5 на 5 • онлайн" else "Командный турнир 5 на 5 • локальный режим",
                 onBack = { nav.popBackStack() }
             )
         }
@@ -148,8 +162,8 @@ fun TournamentDetailScreen(
             TournamentSummaryCard(tournament, participants.size, status)
         }
         item {
-            LocalModeNote(
-                text = "DUELCOVE организует сетку, veto карт и результаты на этом устройстве. Подключения к игровому лобби Standoff 2 нет.",
+            SyncNote(
+                online = state.snapshot.online,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
         }
@@ -166,7 +180,8 @@ fun TournamentDetailScreen(
                 state = state,
                 viewModel = viewModel,
                 nav = nav,
-                onOpenVeto = { matchId -> nav.navigate("veto/$tournamentId/${Uri.encode(matchId)}") }
+                onOpenMatch = openMatch,
+                onEditSettings = { showSettings = true }
             )
         }
         if (hasQualification) {
@@ -178,13 +193,13 @@ fun TournamentDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DcChip(
-                        text = "Квалификация",
+                        text = "Квалификация (${qualMatches.size})",
                         selected = tab == 0,
                         onClick = { tab = 0 },
                         modifier = Modifier.weight(1f)
                     )
                     DcChip(
-                        text = "Основной турнир",
+                        text = "Основной турнир (${mainMatches.size})",
                         selected = tab == 1,
                         onClick = { tab = 1 },
                         modifier = Modifier.weight(1f)
@@ -203,10 +218,10 @@ fun TournamentDetailScreen(
                             .padding(horizontal = 20.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = if (status == TournamentStatus.REG_OPEN) {
-                                "Сетка квалификации появится после запуска турнира. Проходят ${tournament.qualifierCount} команд."
-                            } else {
-                                "Сетка квалификации ещё не сформирована."
+                            text = when (status) {
+                                TournamentStatus.DRAFT -> "Сначала запустите регистрацию команд."
+                                TournamentStatus.REG_OPEN -> "Сетка квалификации появится после запуска квалификации. Проходят ${tournament.qualifierCount} команд."
+                                else -> "Сетка квалификации ещё не сформирована."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = DcTextMute
@@ -216,7 +231,7 @@ fun TournamentDetailScreen(
             } else {
                 item {
                     Text(
-                        text = "Нажмите на матч с двумя командами, чтобы пройти veto карт. Победители продвигаются по сетке.",
+                        text = "Нажмите на матч, чтобы открыть матч-комнату: чат командиров, Ban/Pick, лобби и подтверждение результата.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextMute,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
@@ -243,7 +258,8 @@ fun TournamentDetailScreen(
                             .padding(horizontal = 20.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            "Пока никто не зарегистрирован. Создайте команду из 5 игроков и зарегистрируйте её.",
+                            if (status == TournamentStatus.DRAFT) "Турнир ещё не открыт для регистрации."
+                            else "Пока никто не зарегистрирован. Создайте команду из 5 игроков и зарегистрируйте её.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DcTextMute
                         )
@@ -253,10 +269,16 @@ fun TournamentDetailScreen(
                 items(participants, key = { it.id }) { participant ->
                     ParticipantRow(
                         participant = participant,
-                        showWildcardAction = status == TournamentStatus.REG_OPEN &&
-                            participant.status == ParticipantStatus.IN_QUALIFICATION.name &&
+                        showWildcardAction = state.isAdmin &&
+                            (status == TournamentStatus.REG_OPEN || status == TournamentStatus.QUALIFICATION_FINISHED) &&
+                            (participant.status == ParticipantStatus.IN_QUALIFICATION.name ||
+                                participant.status == ParticipantStatus.ELIMINATED.name) &&
                             wildcardSlots > wildcardUsed,
                         onWildcard = { viewModel.promoteWildcard(tournamentId, participant.id) },
+                        showExcludeAction = state.isAdmin && status != TournamentStatus.FINISHED &&
+                            participant.status != ParticipantStatus.DISQUALIFIED.name &&
+                            participant.status != ParticipantStatus.CHAMPION.name,
+                        onExclude = { excludeTarget = participant },
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                     )
                 }
@@ -272,12 +294,14 @@ fun TournamentDetailScreen(
                     ) {
                         Text(
                             text = when (status) {
+                                TournamentStatus.DRAFT -> "Сначала запустите регистрацию команд."
                                 TournamentStatus.REG_OPEN -> if (hasQualification) {
-                                    "Основная сетка сформируется автоматически после завершения квалификации. В неё попадут только прошедшие команды и команды с местом организатора."
+                                    "Основная сетка сформируется после завершения квалификации и запуска основного турнира администратором. В неё попадут только прошедшие команды и команды с местом организатора."
                                 } else {
-                                    "Сетка появится после запуска турнира."
+                                    "Сетка появится после запуска турнира администратором."
                                 }
-                                TournamentStatus.QUALIFICATION -> "Основная сетка сформируется автоматически после завершения квалификации."
+                                TournamentStatus.QUALIFICATION -> "Основная сетка сформируется после завершения квалификации."
+                                TournamentStatus.QUALIFICATION_FINISHED -> "Квалификация завершена. Администратор проверяет список прошедших и запускает основной турнир."
                                 else -> "Сетка основного турнира ещё не сформирована."
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -288,7 +312,7 @@ fun TournamentDetailScreen(
             } else {
                 item {
                     Text(
-                        text = "Нажмите на матч с двумя командами, чтобы пройти veto карт. Победители выходят в следующий раунд, финал определяет чемпиона.",
+                        text = "Нажмите на матч, чтобы открыть матч-комнату. Победители выходят в следующий раунд только после подтверждённого результата; финал определяет чемпиона.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextMute,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
@@ -319,20 +343,12 @@ fun TournamentDetailScreen(
                             borderColor = DcAmber.copy(alpha = 0.6f),
                             color = DcSurfaceHigh
                         ) {
-                            Text(
-                                "ЧЕМПИОН ТУРНИРА",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DcAmber
-                            )
+                            Text("ЧЕМПИОН ТУРНИРА", style = MaterialTheme.typography.labelSmall, color = DcAmber)
                             Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TeamEmblem(emblem = champion.emblem, tag = champion.tag, size = 46.dp)
                                 Spacer(Modifier.width(12.dp))
-                                Text(
-                                    champion.name,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = DcText
-                                )
+                                Text(champion.name, style = MaterialTheme.typography.headlineSmall, color = DcText)
                             }
                         }
                     }
@@ -354,7 +370,7 @@ fun TournamentDetailScreen(
                     ) {
                         Text(
                             text = if (hasQualification) {
-                                "В основной турнир попадают только команды, прошедшие квалификацию, или команды, получившие место организатора. Квалифицированные команды появятся здесь автоматически."
+                                "В основной турнир попадают только команды, прошедшие квалификацию, или команды, получившие место организатора. Квалифицированные команды появятся здесь после завершения квалификации."
                             } else {
                                 "Пока никто не зарегистрирован."
                             },
@@ -369,12 +385,89 @@ fun TournamentDetailScreen(
                         participant = participant,
                         showWildcardAction = false,
                         onWildcard = {},
+                        showExcludeAction = state.isAdmin && status != TournamentStatus.FINISHED &&
+                            participant.status != ParticipantStatus.DISQUALIFIED.name &&
+                            participant.status != ParticipantStatus.CHAMPION.name,
+                        onExclude = { excludeTarget = participant },
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                     )
                 }
             }
         }
     }
+
+    if (showSettings) {
+        TournamentSettingsDialog(
+            title = "Настройки турнира",
+            initial = tournament.toSettingsInput(),
+            isEdit = true,
+            confirmLabel = "Сохранить",
+            onDismiss = { showSettings = false },
+            onConfirm = { input ->
+                viewModel.updateTournamentSettings(
+                    tournamentId = tournament.id,
+                    qualificationDays = input.qualificationDays,
+                    qualifierCount = input.qualifierCount,
+                    matchFormat = input.matchFormat,
+                    mapPool = input.mapPool,
+                    resultRule = input.resultRule,
+                    resultRulesText = input.resultRulesText
+                )
+                showSettings = false
+            }
+        )
+    }
+
+    val target = excludeTarget
+    if (target != null) {
+        ExcludeTeamDialog(
+            participantName = target.name,
+            onDismiss = { excludeTarget = null },
+            onConfirm = { reason ->
+                viewModel.excludeTeam(tournamentId, target.id, reason)
+                excludeTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun ExcludeTeamDialog(
+    participantName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var reason by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DcSurface,
+        title = { Text("Исключить команду", style = MaterialTheme.typography.titleLarge, color = DcText) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Команда «$participantName» будет исключена из турнира. В незавершённых матчах сопернику присуждается техническая победа.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
+                Spacer(Modifier.height(10.dp))
+                DcTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = "Причина исключения",
+                    placeholder = "Нарушение правил турнира",
+                    singleLine = false,
+                    minLines = 2
+                )
+            }
+        },
+        confirmButton = {
+            DcPrimaryButton(
+                text = "Исключить",
+                onClick = { onConfirm(reason.ifBlank { "Нарушение правил турнира" }) }
+            )
+        },
+        dismissButton = { DcSecondaryButton(text = "Отмена", onClick = onDismiss) }
+    )
 }
 
 @Composable
@@ -384,6 +477,8 @@ private fun TournamentSummaryCard(
     status: TournamentStatus
 ) {
     val hasQualification = tournament.qualifierCount in 1 until tournament.maxTeams
+    val pool = MapPool.parsePool(tournament.mapPool)
+    val rule = ResultRule.parse(tournament.resultRule)
     DcCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -393,7 +488,11 @@ private fun TournamentSummaryCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusChip(status)
             Spacer(Modifier.weight(1f))
-            Text("ЛОКАЛЬНЫЙ", style = MaterialTheme.typography.labelSmall, color = DcTextMute)
+            Text(
+                if (status == TournamentStatus.DRAFT) "ЧЕРНОВИК" else "5×5",
+                style = MaterialTheme.typography.labelSmall,
+                color = DcTextMute
+            )
         }
         Spacer(Modifier.height(10.dp))
         Text(tournament.title, style = MaterialTheme.typography.headlineSmall, color = DcText)
@@ -404,7 +503,7 @@ private fun TournamentSummaryCard(
             FormatBadge(GameFormat.FIVE_V_FIVE)
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Veto: ${VetoFormat.parse(tournament.matchFormat).label}",
+                text = "Матчи: ${VetoFormat.parse(tournament.matchFormat).label}",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextDim
             )
@@ -418,13 +517,37 @@ private fun TournamentSummaryCard(
         Spacer(Modifier.height(8.dp))
         Text(
             text = if (hasQualification) {
-                "Квалификация: проходят ${tournament.qualifierCount} команд • основной этап: ${tournament.maxTeams} команд • мест организатора: ${(tournament.maxTeams - tournament.qualifierCount).coerceAtLeast(0)}"
+                "Квалификация ${tournament.qualificationDays} дн.: проходят ${tournament.qualifierCount} • основной этап: ${tournament.maxTeams} команд • мест организатора: ${(tournament.maxTeams - tournament.qualifierCount).coerceAtLeast(0)}"
             } else {
                 "Основной этап: ${tournament.maxTeams} команд • без квалификации"
             },
             style = MaterialTheme.typography.bodySmall,
             color = DcTextDim
         )
+        if (status == TournamentStatus.QUALIFICATION && tournament.qualificationEndsAt > 0) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Квалификация до: ${DateFormat.dateTime(tournament.qualificationEndsAt)} (${DateFormat.timeUntil(tournament.qualificationEndsAt)})",
+                style = MaterialTheme.typography.bodySmall,
+                color = DcBlue
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Пул карт: ${pool.joinToString(", ") { MapPool.name(it) }}",
+            style = MaterialTheme.typography.bodySmall,
+            color = DcTextDim
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Подтверждение результата: ${rule.label}",
+            style = MaterialTheme.typography.bodySmall,
+            color = DcTextDim
+        )
+        if (tournament.resultRulesText.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(tournament.resultRulesText, style = MaterialTheme.typography.bodySmall, color = DcTextMute)
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             text = if (status == TournamentStatus.FINISHED) {
@@ -435,9 +558,9 @@ private fun TournamentSummaryCard(
             style = MaterialTheme.typography.bodySmall,
             color = DcTextDim
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
-            text = "Бесплатное участие. Без взносов, ставок и денежных призов.",
+            text = "Бесплатное участие. DUELCOVE не запускает Standoff 2 и не добавляет игроков в друзья — лобби организуют игроки вручную.",
             style = MaterialTheme.typography.bodySmall,
             color = DcTextMute
         )
@@ -457,7 +580,8 @@ private fun TournamentActionCard(
     state: MainUiState,
     viewModel: MainViewModel,
     nav: NavHostController,
-    onOpenVeto: (String) -> Unit
+    onOpenMatch: (BracketMatchEntity) -> Unit,
+    onEditSettings: () -> Unit
 ) {
     var selectedTeamId by remember(tournament.id) { mutableStateOf<Long?>(null) }
     val teamIds = state.myTeams.map { it.id }
@@ -473,14 +597,12 @@ private fun TournamentActionCard(
     val userId = userParticipant?.teamId
     val userNextMatch = if (userId != null && userId > 0) {
         activeMatches.firstOrNull {
-            !it.finished && (it.teamAId == userId || it.teamBId == userId) &&
-                it.teamAId != null && it.teamBId != null
+            it.teamAId == userId || it.teamBId == userId
         }
     } else null
     val userNextOpponentId = userNextMatch?.let { if (it.teamAId == userId) it.teamBId else it.teamAId }
     val userNextOpponent = userNextOpponentId?.let { teamsById[it] }
-    val playableQual = qualMatches.any { !it.finished && it.teamAId != null && it.teamBId != null }
-    val playableMain = mainMatches.any { !it.finished && it.teamAId != null && it.teamBId != null }
+    val pool = MapPool.parsePool(tournament.mapPool)
 
     DcCard(
         modifier = Modifier
@@ -489,6 +611,36 @@ private fun TournamentActionCard(
         color = DcSurfaceHigh
     ) {
         when (status) {
+            TournamentStatus.DRAFT -> {
+                Text(
+                    text = "Турнир создан как черновик. Проверьте настройки и запустите регистрацию команд.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
+                if (state.isAdmin) {
+                    Spacer(Modifier.height(12.dp))
+                    DcSecondaryButton(
+                        text = "Настроить турнир",
+                        onClick = onEditSettings,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    DcPrimaryButton(
+                        text = "Запустить регистрацию",
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = { viewModel.startRegistration(tournament.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Организатор ещё не открыл регистрацию.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextMute
+                    )
+                }
+            }
+
             TournamentStatus.REG_OPEN -> {
                 if (userParticipant != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -521,7 +673,7 @@ private fun TournamentActionCard(
                     DcSecondaryButton(
                         text = "Отменить регистрацию",
                         icon = Icons.Rounded.Close,
-                        onClick = { viewModel.cancelRegistration(tournament.id) },
+                        onClick = { viewModel.cancelRegistration(tournament.id, userParticipant.teamId) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else if (state.myTeams.isEmpty()) {
@@ -539,7 +691,7 @@ private fun TournamentActionCard(
                     )
                 } else {
                     Text(
-                        text = "Выберите команду для регистрации (нужно 5 игроков в составе)",
+                        text = "Выберите свою команду для регистрации (нужно 5 игроков в составе)",
                         style = MaterialTheme.typography.titleSmall,
                         color = DcText
                     )
@@ -567,9 +719,9 @@ private fun TournamentActionCard(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = if (selectedTeam != null && selectedMembers < 5) {
-                            "В команде «${selectedTeam.name}» ${selectedMembers} из 5 игроков. Добавьте состав в разделе «Команды»."
+                            "В команде «${selectedTeam.name}» $selectedMembers из 5 игроков. Добавьте состав в разделе «Команды»."
                         } else {
-                            "Состав команды должен содержать 5 игроков. В турнире участвует команда, а не отдельный игрок."
+                            "Состав команды должен содержать 5 игроков. Регистрирует команду её капитан."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextMute
@@ -583,98 +735,152 @@ private fun TournamentActionCard(
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                val qualifyPool = participants.count { it.status == ParticipantStatus.IN_QUALIFICATION.name }
-                val startLabel = if (hasQualification && qualifyPool > tournament.qualifierCount) {
-                    "Запустить квалификацию"
-                } else {
-                    "Сформировать основной турнир"
-                }
-                DcPrimaryButton(
-                    text = startLabel,
-                    icon = Icons.Rounded.PlayArrow,
-                    onClick = { viewModel.startTournament(tournament.id) },
-                    enabled = participants.size >= 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (participants.size < 2) {
-                        "Для старта нужно минимум 2 зарегистрированные команды."
-                    } else if (hasQualification && qualifyPool > tournament.qualifierCount) {
-                        "Квалификация: $qualifyPool команд играют за ${tournament.qualifierCount} путёвок в основной турнир. Мест организатора: ${(tournament.maxTeams - tournament.qualifierCount)}."
+                if (state.isAdmin) {
+                    Spacer(Modifier.height(14.dp))
+                    val qualifyPool = participants.count { it.status == ParticipantStatus.IN_QUALIFICATION.name }
+                    val startLabel = if (hasQualification && qualifyPool > tournament.qualifierCount) {
+                        "Запустить квалификацию"
                     } else {
-                        "Квалификация не требуется: команды перейдут в основной турнир. Мест организатора: ${(tournament.maxTeams - tournament.qualifierCount)}."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DcTextMute
-                )
+                        "Сформировать основной турнир"
+                    }
+                    DcSecondaryButton(
+                        text = "Настроить турнир (срок, формат, карты)",
+                        onClick = onEditSettings,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    DcPrimaryButton(
+                        text = startLabel,
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = { viewModel.startTournament(tournament.id) },
+                        enabled = participants.size >= 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (participants.size < 2) {
+                            "Для старта нужно минимум 2 зарегистрированные команды."
+                        } else if (hasQualification && qualifyPool > tournament.qualifierCount) {
+                            "Квалификация: $qualifyPool команд играют за ${tournament.qualifierCount} путёвок. Длительность — ${tournament.qualificationDays} дн. Мест организатора: ${(tournament.maxTeams - tournament.qualifierCount)}."
+                        } else {
+                            "Квалификация не требуется: команды перейдут в основной турнир. Мест организатора: ${(tournament.maxTeams - tournament.qualifierCount)}."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextMute
+                    )
+                }
             }
 
             TournamentStatus.QUALIFICATION -> {
+                val unplayed = qualMatches.count { MatchStatus.parse(it.status) == MatchStatus.NOT_PLAYED }
+                val pendingReview = qualMatches.count { MatchStatus.parse(it.status) == MatchStatus.ADMIN_REVIEW }
                 Text(
-                    text = "Квалификация идёт. Победители продвигаются по сетке, после финального раунда квалификации основной турнир сформируется автоматически.",
+                    text = "Квалификация идёт до ${DateFormat.dateTime(tournament.qualificationEndsAt)}. Матчи проводятся в матч-комнатах: команды сами договариваются о времени, делают Ban/Pick и подтверждают результат.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )
-                if (userParticipant != null) {
-                    Spacer(Modifier.height(10.dp))
-                    UserNextOpponentBlock(
-                        userParticipant = userParticipant,
-                        opponent = userNextOpponent,
-                        statusText = if (userNextOpponent != null) "Следующий соперник" else "Сетка обновляется",
-                        onOpenVeto = userNextMatch?.let { { onOpenVeto(it.matchId) } }
+                if (unplayed > 0 || pendingReview > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Не сыграно: $unplayed • на рассмотрении администратора: $pendingReview. Победители автоматически не назначаются.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcRed
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                DcPrimaryButton(
-                    text = "Провести следующий раунд квалификации (локально)",
-                    icon = Icons.Rounded.PlayArrow,
-                    onClick = { viewModel.playNextRound(tournament.id) },
-                    enabled = playableQual,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
+                if (userNextMatch != null) {
+                    Spacer(Modifier.height(10.dp))
+                    UserNextMatchBlock(
+                        userParticipant = userParticipant,
+                        opponent = userNextOpponent,
+                        match = userNextMatch,
+                        onClick = { onOpenMatch(userNextMatch) }
+                    )
+                }
+                if (state.isAdmin) {
+                    Spacer(Modifier.height(12.dp))
+                    val canFinish = qualMatches.isNotEmpty() &&
+                        qualMatches.any { it.finished } &&
+                        run {
+                            val firstRound = qualMatches.count { it.round == 1 }
+                            val target = com.duelcove.app.domain.BracketEngine.qualifierFinalRound(firstRound * 2, tournament.qualifierCount)
+                            target != null && qualMatches.filter { it.round == target }.let { it.isNotEmpty() && it.all { m -> m.finished } }
+                        }
+                    DcPrimaryButton(
+                        text = "Завершить квалификацию",
+                        icon = Icons.Rounded.CheckCircle,
+                        onClick = { viewModel.finishQualification(tournament.id) },
+                        enabled = canFinish,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (canFinish) "Все матчи целевого раунда завершены. Зафиксируйте прошедшие команды." else "Кнопка станет доступна, когда завершатся все матчи раунда, определяющего прошедших. Спорные и несыгранные матчи решаются в административной панели.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextMute
+                    )
+                }
+            }
+
+            TournamentStatus.QUALIFICATION_FINISHED -> {
+                val qualified = participants.filter { ParticipantStatus.parse(it.status) == ParticipantStatus.QUALIFIED }
                 Text(
-                    text = "Результаты матчей рассчитываются локально на устройстве и сохраняются. Проходят ${tournament.qualifierCount} команд.",
+                    text = "Квалификация завершена. Прошедшие команды (${qualified.size}): ${qualified.joinToString(", ") { it.name }.ifEmpty { "—" }}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
+                Text(
+                    text = "Администратор проверяет список и запускает основной турнир. Места организатора можно выдать командам ниже.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )
+                if (state.isAdmin) {
+                    Spacer(Modifier.height(12.dp))
+                    DcPrimaryButton(
+                        text = "Запустить основной турнир",
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = { viewModel.startMain(tournament.id) },
+                        enabled = qualified.size >= 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             TournamentStatus.MAIN -> {
                 Text(
-                    text = "Основной турнир идёт. Победители проходят дальше, финал определяет чемпиона.",
+                    text = "Основной турнир идёт. Победители проходят дальше только после подтверждённого результата или решения администратора; финал определяет чемпиона.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )
-                if (userParticipant != null) {
+                if (userNextMatch != null) {
                     Spacer(Modifier.height(10.dp))
-                    UserNextOpponentBlock(
+                    UserNextMatchBlock(
                         userParticipant = userParticipant,
                         opponent = userNextOpponent,
-                        statusText = if (userNextOpponent != null) "Следующий соперник" else "Матч ещё не сформирован",
-                        onOpenVeto = userNextMatch?.let { { onOpenVeto(it.matchId) } }
+                        match = userNextMatch,
+                        onClick = { onOpenMatch(userNextMatch) }
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                DcPrimaryButton(
-                    text = "Провести следующий раунд основного турнира (локально)",
-                    icon = Icons.Rounded.PlayArrow,
-                    onClick = { viewModel.playNextRound(tournament.id) },
-                    enabled = playableMain,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (userParticipant != null) {
-                        "Ваша команда: «${userParticipant.name}». Ваши матчи попадают в статистику и историю."
-                    } else {
-                        "Вы не участвуете в этом турнире, но можете наблюдать за сеткой и ходом матчей."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DcTextMute
-                )
+                if (state.isAdmin) {
+                    val finalRound = mainMatches.maxOfOrNull { it.round } ?: 0
+                    val finalMatch = mainMatches.firstOrNull { it.round == finalRound && it.slot == 0 }
+                    val canFinish = finalMatch?.finished == true && finalMatch.winnerId != null
+                    Spacer(Modifier.height(12.dp))
+                    DcPrimaryButton(
+                        text = "Завершить турнир",
+                        icon = Icons.Rounded.EmojiEvents,
+                        onClick = { viewModel.finishTournament(tournament.id) },
+                        enabled = canFinish,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!canFinish) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Турнир завершится автоматически после подтверждения финала либо вручную кнопкой выше, когда финал будет завершён.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DcTextMute
+                        )
+                    }
+                }
             }
 
             TournamentStatus.FINISHED -> {
@@ -682,11 +888,7 @@ private fun TournamentActionCard(
                 val championId = mainMatches.firstOrNull { it.round == finalRound }?.winnerId
                 val champion = teamsById[championId]
                 if (champion != null) {
-                    Text(
-                        "ЧЕМПИОН ТУРНИРА",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DcTextMute
-                    )
+                    Text("ЧЕМПИОН ТУРНИРА", style = MaterialTheme.typography.labelSmall, color = DcTextMute)
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TeamEmblem(emblem = champion.emblem, tag = champion.tag, size = 40.dp)
@@ -698,7 +900,7 @@ private fun TournamentActionCard(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Все результаты сохранены локально на устройстве.",
+                    text = "Матч-комнаты и история матчей остаются доступны для просмотра.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )
@@ -708,11 +910,11 @@ private fun TournamentActionCard(
 }
 
 @Composable
-private fun UserNextOpponentBlock(
-    userParticipant: ParticipantEntity,
+private fun UserNextMatchBlock(
+    userParticipant: ParticipantEntity?,
     opponent: TeamEntity?,
-    statusText: String,
-    onOpenVeto: (() -> Unit)?
+    match: BracketMatchEntity,
+    onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -722,38 +924,38 @@ private fun UserNextOpponentBlock(
             .padding(12.dp)
     ) {
         Text(
-            text = "«${userParticipant.name}» • $statusText",
+            text = "«${userParticipant?.name ?: "Ваша команда"}» • ваш матч",
             style = MaterialTheme.typography.labelSmall,
             color = DcTextMute
         )
         Spacer(Modifier.height(4.dp))
-        if (opponent != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (opponent != null) {
                 TeamEmblem(emblem = opponent.emblem, tag = opponent.tag, size = 30.dp)
                 Spacer(Modifier.width(8.dp))
+            }
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = opponent.name,
+                    text = opponent?.name ?: "Соперник определяется",
                     style = MaterialTheme.typography.titleSmall,
                     color = DcText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    text = "Статус: ${MatchStatus.parse(match.status).label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextMute
+                )
             }
-        } else {
-            Text(
-                text = "Соперник определится после завершения предыдущих матчей.",
-                style = MaterialTheme.typography.bodySmall,
-                color = DcTextDim
-            )
         }
-        if (onOpenVeto != null) {
-            Spacer(Modifier.height(8.dp))
-            DcSecondaryButton(
-                text = "Veto карт перед матчем",
-                onClick = onOpenVeto,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        Spacer(Modifier.height(10.dp))
+        DcPrimaryButton(
+            text = "Открыть матч-комнату",
+            icon = Icons.Rounded.PlayArrow,
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -762,86 +964,71 @@ private fun ParticipantRow(
     participant: ParticipantEntity,
     showWildcardAction: Boolean,
     onWildcard: () -> Unit,
+    showExcludeAction: Boolean,
+    onExclude: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val status = ParticipantStatus.parse(participant.status)
     val (bg, fg) = when (status) {
+        ParticipantStatus.QUALIFIED, ParticipantStatus.CHAMPION -> Color(0x2635D07F) to DcGreen
         ParticipantStatus.IN_QUALIFICATION -> Color(0x265B93FF) to DcBlue
-        ParticipantStatus.QUALIFIED -> Color(0x2635D07F) to DcGreen
         ParticipantStatus.ELIMINATED -> Color(0x2698A1B3) to DcTextDim
-        ParticipantStatus.WILDCARD -> Color(0x26FFB224) to DcAmber
-        ParticipantStatus.CHAMPION -> Color(0x33FFB224) to DcAmber
+        ParticipantStatus.DISQUALIFIED -> Color(0x26FF3142) to DcRed
     }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(DcSurfaceHigh)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
+    DcCard(modifier = modifier, contentPadding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TeamEmblem(
-                emblem = participant.emblem,
-                tag = participant.tag.ifEmpty { participant.name.take(2).uppercase() },
-                size = 38.dp
-            )
+            TeamEmblem(emblem = participant.emblem, tag = participant.tag, size = 38.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = participant.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = DcText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Капитан: ${participant.captainName.ifBlank { "—" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextMute,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (participant.status == ParticipantStatus.DISQUALIFIED.name && participant.excludedReason.isNotBlank()) {
                     Text(
-                        text = participant.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = DcText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (participant.isUser) {
-                        Spacer(Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(DcRedSoft)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text("ВЫ", style = MaterialTheme.typography.labelSmall, color = DcRed)
-                        }
-                    }
-                }
-                if (participant.roster.isNotBlank()) {
-                    Text(
-                        text = participant.roster,
+                        text = "Причина: ${participant.excludedReason}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = DcTextMute,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = DcRed
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(bg)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = if (status == ParticipantStatus.QUALIFIED && participant.qualifiedVia == "WILDCARD") {
-                        "Место организатора"
-                    } else status.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = fg
-                )
+            Column(horizontalAlignment = Alignment.End) {
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(bg)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (participant.qualifiedVia == "WILDCARD" && status == ParticipantStatus.QUALIFIED)
+                            "МЕСТО ОРГАНИЗАТОРА" else status.label.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = fg,
+                        maxLines = 1
+                    )
+                }
             }
         }
-        if (showWildcardAction) {
+        if (showWildcardAction || showExcludeAction) {
             Spacer(Modifier.height(8.dp))
-            DcSecondaryButton(
-                text = "Допустить в основной этап (место организатора)",
-                onClick = onWildcard,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showWildcardAction) {
+                    DcChip(text = "Место организатора", selected = false, onClick = onWildcard, modifier = Modifier.weight(1f))
+                }
+                if (showExcludeAction) {
+                    DcChip(text = "Исключить", selected = false, onClick = onExclude, modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
 }
-

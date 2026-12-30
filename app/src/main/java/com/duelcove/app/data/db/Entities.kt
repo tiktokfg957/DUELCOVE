@@ -16,7 +16,13 @@ data class TournamentEntity(
     val isDemo: Boolean,
     val isCustom: Boolean,
     val qualifierCount: Int = 0,
-    val matchFormat: String = "BO1"
+    val matchFormat: String = "BO1",
+    val qualificationDays: Int = 3,
+    val qualificationEndsAt: Long = 0,
+    val mapPool: String = "sandstone,province,rust,breeze,dune,hanami,prison",
+    val resultRule: String = "OPPONENT_CONFIRM",
+    val resultRulesText: String = "",
+    val createdAt: Long = 0
 )
 
 @Entity(tableName = "participants", indices = [Index("tournamentId")])
@@ -30,7 +36,12 @@ data class ParticipantEntity(
     val teamId: Long = 0,
     val emblem: Int = 0,
     val status: String = "IN_QUALIFICATION",
-    val qualifiedVia: String = ""
+    val qualifiedVia: String = "",
+    val captainName: String = "",
+    val captainPlayerId: String = "",
+    val captainUserId: String = "",
+    val excludedReason: String = "",
+    val registeredAt: Long = 0
 )
 
 @Entity(tableName = "bracket_matches", indices = [Index("tournamentId")])
@@ -47,7 +58,26 @@ data class BracketMatchEntity(
     val finished: Boolean,
     val winnerId: Long?,
     val status: String,
-    val mapIds: String
+    val mapIds: String,
+    val scheduledAt: Long = 0,
+    val readyA: Boolean = false,
+    val readyB: Boolean = false,
+    val lobbyCreated: Boolean = false,
+    val lobbyCreatorTeamId: Long = 0,
+    val lobbyCreatorName: String = "",
+    val lobbyCreatorPlayerId: String = "",
+    val resultSubmittedByTeamId: Long = 0,
+    val proposedWinnerId: Long = 0,
+    val proposedScoreA: Int = 0,
+    val proposedScoreB: Int = 0,
+    val mapResults: String = "",
+    val resultComment: String = "",
+    val screenshotPath: String = "",
+    val submittedAt: Long = 0,
+    val resolvedByAdmin: Boolean = false,
+    val adminNote: String = "",
+    val techWin: Boolean = false,
+    val updatedAt: Long = 0
 )
 
 @Entity(tableName = "teams")
@@ -62,7 +92,9 @@ data class TeamEntity(
     val isDemo: Boolean,
     val createdAt: Long,
     val wins: Int = 0,
-    val matches: Int = 0
+    val matches: Int = 0,
+    val captainUserId: String = "",
+    val ownerUserId: String = ""
 )
 
 @Entity(tableName = "team_members", indices = [Index("teamId")])
@@ -72,7 +104,8 @@ data class TeamMemberEntity(
     val name: String,
     val playerId: String,
     val isCaptain: Boolean,
-    val isUser: Boolean
+    val isUser: Boolean,
+    val userId: String = ""
 )
 
 @Entity(tableName = "user_matches")
@@ -128,4 +161,32 @@ data class VetoActionEntity(
     val action: String,
     val mapId: String,
     val createdAt: Long
+)
+
+/** Сообщение чата командиров или системное событие матч-комнаты. */
+@Entity(tableName = "match_messages", indices = [Index("matchId")])
+data class MatchMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val matchId: String,
+    val senderTeamId: Long = 0,
+    val senderName: String = "",
+    val senderRole: String = "CAPTAIN",
+    val kind: String = "CHAT",
+    val text: String,
+    val createdAt: Long
+)
+
+/** Обращение к администратору из матч-комнаты. */
+@Entity(tableName = "admin_tickets", indices = [Index("tournamentId")])
+data class AdminTicketEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tournamentId: Long,
+    val matchId: String = "",
+    val createdByTeamId: Long = 0,
+    val createdByName: String = "",
+    val text: String,
+    val status: String = "OPEN",
+    val adminReply: String = "",
+    val createdAt: Long,
+    val resolvedAt: Long = 0
 )

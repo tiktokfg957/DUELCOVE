@@ -20,6 +20,23 @@ val signingProperties = Properties().apply {
     }
 }
 
+// Параметры онлайн-бэкенда Supabase (необязательные). Если не заданы, приложение
+// работает в локальном режиме и честно показывает это в интерфейсе.
+val onlinePropertiesFile = file(
+    System.getenv("DUELCOVE_ONLINE_PROPERTIES") ?: "online.properties"
+)
+val onlineProperties = Properties().apply {
+    if (onlinePropertiesFile.exists()) {
+        onlinePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun configSetting(propertyName: String, envName: String): String? {
+    val fromEnv = System.getenv(envName)?.trim()
+    if (!fromEnv.isNullOrEmpty()) return fromEnv
+    return onlineProperties.getProperty(propertyName)?.trim()?.takeIf { it.isNotEmpty() }
+}
+
 fun signingSetting(propertyName: String, envName: String): String? {
     val fromEnv = System.getenv(envName)?.trim()
     if (!fromEnv.isNullOrEmpty()) return fromEnv
@@ -52,6 +69,12 @@ gradle.taskGraph.whenReady {
     }
 }
 
+val supabaseUrl = configSetting("supabaseUrl", "DUELCOVE_SUPABASE_URL").orEmpty()
+val supabaseAnonKey = configSetting("supabaseAnonKey", "DUELCOVE_SUPABASE_ANON_KEY").orEmpty()
+
+fun buildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "com.duelcove.app"
     compileSdk = 34
@@ -60,8 +83,10 @@ android {
         applicationId = "com.duelcove.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        buildConfigField("String", "SUPABASE_URL", buildConfigString(supabaseUrl))
+        buildConfigField("String", "SUPABASE_ANON_KEY", buildConfigString(supabaseAnonKey))
     }
 
     signingConfigs {
@@ -102,6 +127,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -135,6 +161,9 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+
+    // HTTP-клиент для онлайн-синхронизации через Supabase (Auth, PostgREST, Storage).
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

@@ -38,11 +38,12 @@ import com.duelcove.app.ui.theme.DcTextMute
 
 /** Простая регистрация: только никнейм и игровой ID. */
 @Composable
-fun OnboardingScreen(onSubmit: (String, String) -> Unit) {
+fun OnboardingScreen(onSubmit: (String, String, Boolean) -> Unit) {
     var nickname by remember { mutableStateOf("") }
     var playerId by remember { mutableStateOf("") }
     var nickError by remember { mutableStateOf<String?>(null) }
     var idError by remember { mutableStateOf<String?>(null) }
+    var isOrganizer by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -109,6 +110,19 @@ fun OnboardingScreen(onSubmit: (String, String) -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute
             )
+            Spacer(Modifier.height(12.dp))
+            com.duelcove.app.ui.DcChip(
+                text = if (isOrganizer) "Роль: организатор турниров" else "Роль: игрок (нажмите, если вы организатор)",
+                selected = isOrganizer,
+                onClick = { isOrganizer = !isOrganizer },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Организатор создаёт турниры, запускает этапы и рассматривает споры. Игрок участвует в матчах и не может менять чужие результаты. В онлайн-режиме права подтверждает сервер.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DcTextMute
+            )
             Spacer(Modifier.height(18.dp))
             DcPrimaryButton(
                 text = "Войти на арену",
@@ -118,7 +132,7 @@ fun OnboardingScreen(onSubmit: (String, String) -> Unit) {
                     nickError = newNickError
                     idError = newIdError
                     if (newNickError == null && newIdError == null) {
-                        onSubmit(nickname, playerId)
+                        onSubmit(nickname, playerId, isOrganizer)
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -127,7 +141,7 @@ fun OnboardingScreen(onSubmit: (String, String) -> Unit) {
 
         Spacer(Modifier.height(18.dp))
         Text(
-            "Версия 0.1.0 • локальный тестовый режим",
+            "Версия 0.2.0 • DUELCOVE",
             style = MaterialTheme.typography.bodySmall,
             color = DcTextMute
         )

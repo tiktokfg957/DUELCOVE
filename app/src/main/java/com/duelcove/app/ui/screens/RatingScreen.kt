@@ -80,7 +80,7 @@ fun RatingScreen(state: MainUiState, nav: NavHostController) {
         item {
             DcHeader(
                 title = "Рейтинг",
-                subtitle = "Локальный рейтинг команд и игроков"
+                subtitle = if (state.onlineConfigured) "Рейтинг команд и игроков" else "Локальный рейтинг команд и игроков"
             )
         }
         item {
@@ -266,13 +266,13 @@ fun RatingScreen(state: MainUiState, nav: NavHostController) {
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Text(
-                    text = "Рейтинг строится локально по реальным командам и составам этого устройства.",
+                    text = if (state.onlineConfigured) "Рейтинг строится по общим командам и их подтверждённым результатам матчей." else "Рейтинг строится локально по реальным командам и составам этого устройства.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Очки команды: 1000 + 40 за победу − 10 за поражение. Игроки в рейтинге — участники составов ваших команд; их очки равны очкам команды. Данные не синхронизируются между устройствами.",
+                    text = "Очки команды: 1000 + 40 за победу − 10 за поражение. Игроки в рейтинге — участники составов ваших команд; их очки равны очкам команды. В локальном режиме данные не синхронизируются между устройствами.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )

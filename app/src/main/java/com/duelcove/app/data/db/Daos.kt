@@ -69,6 +69,15 @@ interface TournamentDao {
 
     @Query("DELETE FROM participants WHERE tournamentId = :tournamentId")
     suspend fun deleteParticipantsOf(tournamentId: Long)
+
+    @Query("DELETE FROM tournaments")
+    suspend fun deleteAllTournaments()
+
+    @Query("DELETE FROM participants")
+    suspend fun deleteAllParticipants()
+
+    @Query("DELETE FROM bracket_matches")
+    suspend fun deleteAllMatches()
 }
 
 @Dao
@@ -111,6 +120,12 @@ interface TeamDao {
 
     @Query("SELECT * FROM team_members WHERE id = :id")
     suspend fun getMemberById(id: Long): TeamMemberEntity?
+
+    @Query("DELETE FROM team_members")
+    suspend fun deleteAllMembers()
+
+    @Query("DELETE FROM teams")
+    suspend fun deleteAllTeams()
 }
 
 @Dao
@@ -126,6 +141,9 @@ interface MatchDao {
 
     @Insert
     suspend fun insert(match: UserMatchEntity): Long
+
+    @Query("SELECT COUNT(*) FROM user_matches WHERE tournamentId = :tournamentId AND teamName = :teamName AND opponent = :opponent AND playedAt = :playedAt")
+    suspend fun countUserMatch(tournamentId: Long, teamName: String, opponent: String, playedAt: Long): Int
 }
 
 @Dao
@@ -174,4 +192,46 @@ interface VetoDao {
 
     @Insert
     suspend fun insertAction(action: VetoActionEntity): Long
+
+    @Query("DELETE FROM veto_actions WHERE matchId = :matchId")
+    suspend fun deleteActions(matchId: String)
+
+    @Query("DELETE FROM veto_sessions WHERE matchId = :matchId")
+    suspend fun deleteSession(matchId: String)
+
+    @Query("DELETE FROM veto_actions")
+    suspend fun deleteAllActions()
+
+    @Query("DELETE FROM veto_sessions")
+    suspend fun deleteAllSessions()
+}
+
+@Dao
+interface MatchRoomDao {
+    @Query("SELECT * FROM match_messages ORDER BY createdAt ASC, id ASC")
+    fun observeMessages(): Flow<List<MatchMessageEntity>>
+
+    @Query("SELECT * FROM match_messages WHERE matchId = :matchId ORDER BY createdAt ASC, id ASC")
+    suspend fun messagesOf(matchId: String): List<MatchMessageEntity>
+
+    @Insert
+    suspend fun insertMessage(message: MatchMessageEntity): Long
+
+    @Query("SELECT * FROM admin_tickets ORDER BY createdAt DESC")
+    fun observeTickets(): Flow<List<AdminTicketEntity>>
+
+    @Query("SELECT * FROM admin_tickets WHERE matchId = :matchId ORDER BY createdAt DESC")
+    suspend fun ticketsOf(matchId: String): List<AdminTicketEntity>
+
+    @Insert
+    suspend fun insertTicket(ticket: AdminTicketEntity): Long
+
+    @Update
+    suspend fun updateTicket(ticket: AdminTicketEntity)
+
+    @Query("DELETE FROM match_messages")
+    suspend fun deleteAllMessages()
+
+    @Query("DELETE FROM admin_tickets")
+    suspend fun deleteAllTickets()
 }

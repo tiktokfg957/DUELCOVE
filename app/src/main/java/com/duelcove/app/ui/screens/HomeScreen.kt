@@ -126,7 +126,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
                         Text("Турниров пока нет", style = MaterialTheme.typography.titleMedium, color = DcText)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Создайте командный турнир 5 на 5 в разделе «Турниры».",
+                            "Организатор может создать командный турнир 5 на 5 в разделе «Турниры».",
                             style = MaterialTheme.typography.bodySmall,
                             color = DcTextMute
                         )
@@ -189,7 +189,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
 
         item {
             Text(
-                text = "DUELCOVE 0.1.0 • локальные данные хранятся на устройстве",
+                text = if (state.onlineConfigured) "DUELCOVE 0.2.0 • данные синхронизируются с сервером" else "DUELCOVE 0.2.0 • локальный режим: данные только на этом устройстве",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,

@@ -47,7 +47,7 @@ import com.duelcove.app.ui.DcSecondaryButton
 import com.duelcove.app.ui.DcTextField
 import com.duelcove.app.ui.EmblemPalettes
 import com.duelcove.app.ui.EmptyState
-import com.duelcove.app.ui.LocalModeNote
+import com.duelcove.app.ui.SyncNote
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
 import com.duelcove.app.ui.TeamEmblem
@@ -81,8 +81,8 @@ fun TeamsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
             )
         }
         item {
-            LocalModeNote(
-                text = "Локальный режим: команды, составы и статистика хранятся только на этом устройстве.",
+            SyncNote(
+                online = state.snapshot.online,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }

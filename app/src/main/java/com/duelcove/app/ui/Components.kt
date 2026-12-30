@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duelcove.app.domain.AchievementId
 import com.duelcove.app.domain.GameFormat
+import com.duelcove.app.domain.MatchStatus
 import com.duelcove.app.domain.NotificationType
 import com.duelcove.app.domain.TournamentStatus
 import com.duelcove.app.ui.theme.DcAmber
@@ -247,8 +249,10 @@ fun DcCard(
 @Composable
 fun StatusChip(status: TournamentStatus, modifier: Modifier = Modifier) {
     val (bg, fg) = when (status) {
+        TournamentStatus.DRAFT -> Color(0x2698A1B3) to DcTextDim
         TournamentStatus.REG_OPEN -> Color(0x2635D07F) to DcGreen
         TournamentStatus.QUALIFICATION -> Color(0x265B93FF) to DcBlue
+        TournamentStatus.QUALIFICATION_FINISHED -> Color(0x26FFB224) to DcAmber
         TournamentStatus.MAIN -> Color(0x26FF3142) to DcRed
         TournamentStatus.FINISHED -> Color(0x2698A1B3) to DcTextDim
     }
@@ -258,7 +262,30 @@ fun StatusChip(status: TournamentStatus, modifier: Modifier = Modifier) {
             .background(bg)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        Text(status.label, style = MaterialTheme.typography.labelSmall, color = fg)
+        Text(status.label, style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1)
+    }
+}
+
+@Composable
+fun MatchStatusChip(status: MatchStatus, modifier: Modifier = Modifier) {
+    val (bg, fg) = when (status) {
+        MatchStatus.PENDING, MatchStatus.SCHEDULING -> Color(0x2698A1B3) to DcTextDim
+        MatchStatus.READY -> Color(0x2635D07F) to DcGreen
+        MatchStatus.IN_PROGRESS -> Color(0x26FF3142) to DcRed
+        MatchStatus.AWAITING_RESULT -> Color(0x265B93FF) to DcBlue
+        MatchStatus.RESULT_SUBMITTED -> Color(0x26FFB224) to DcAmber
+        MatchStatus.DISPUTED -> Color(0x26FF3142) to DcRed
+        MatchStatus.ADMIN_REVIEW -> Color(0x26FFB224) to DcAmber
+        MatchStatus.FINISHED -> Color(0x2635D07F) to DcGreen
+        MatchStatus.NOT_PLAYED -> Color(0x26FF3142) to DcRed
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(status.label, style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1)
     }
 }
 
@@ -572,3 +599,33 @@ fun LocalModeNote(text: String, modifier: Modifier = Modifier) {
 }
 
 fun formatDateShort(millis: Long): String = com.duelcove.app.domain.DateFormat.dateTime(millis)
+
+/** Честная пометка о режиме работы: онлайн-синхронизация или локальный режим. */
+@Composable
+fun SyncNote(online: com.duelcove.app.data.online.OnlineState, modifier: Modifier = Modifier) {
+    val connected = online.configured && online.connected
+    val bg = if (connected) Color(0x1435D07F) else Color(0x14FFB224)
+    val borderColor = if (connected) Color(0x3335D07F) else Color(0x33FFB224)
+    val iconTint = if (connected) DcGreen else DcAmber
+    val text = if (connected) online.message
+    else if (online.configured) online.message.ifBlank { "Онлайн-режим: подключение…" }
+    else online.message
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            if (connected) Icons.Rounded.CloudDone else Icons.Rounded.Shield,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = DcTextDim)
+    }
+}

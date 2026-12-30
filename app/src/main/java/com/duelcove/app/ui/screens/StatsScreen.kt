@@ -161,7 +161,7 @@ fun StatsScreen(state: MainUiState, nav: NavHostController) {
                 EmptyState(
                     icon = Icons.Rounded.History,
                     title = "Матчей пока нет",
-                    text = "Зарегистрируйте команду на турнир, запустите его и проведите раунд."
+                    text = "Зарегистрируйте команду на турнир и сыграйте матч в матч-комнате с подтверждённым результатом."
                 )
             }
         } else {

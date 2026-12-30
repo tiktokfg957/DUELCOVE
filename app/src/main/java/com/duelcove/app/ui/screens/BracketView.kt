@@ -36,6 +36,8 @@ import com.duelcove.app.domain.MapPool
 import com.duelcove.app.domain.MatchStatus
 import com.duelcove.app.domain.TournamentStage
 import com.duelcove.app.ui.TeamEmblem
+import com.duelcove.app.ui.theme.DcAmber
+import com.duelcove.app.ui.theme.DcBlue
 import com.duelcove.app.ui.theme.DcGreen
 import com.duelcove.app.ui.theme.DcRed
 import com.duelcove.app.ui.theme.DcRedSoft
@@ -114,7 +116,7 @@ fun TeamBracket(
                                 val x1 = (CardWidth + ConnectorWidth).toPx()
                                 val color = when {
                                     m.finished && m.winnerId != null -> DcRed.copy(alpha = 0.45f)
-                                    m.status == MatchStatus.LIVE.name -> DcTextDim.copy(alpha = 0.6f)
+                                    m.status == MatchStatus.IN_PROGRESS.name -> DcTextDim.copy(alpha = 0.6f)
                                     else -> DcStroke
                                 }
                                 drawLine(color, Offset(x0, y1), Offset(xm, y1), stroke)
@@ -166,10 +168,10 @@ private fun BracketMatchCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val clickable = !match.finished && match.teamAId != null && match.teamBId != null
+    val clickable = match.teamAId != null && match.teamBId != null
     val hasUserTeam = userTeamId != null && (match.teamAId == userTeamId || match.teamBId == userTeamId)
     val border = when {
-        hasUserTeam && match.status == MatchStatus.LIVE.name -> DcRed.copy(alpha = 0.75f)
+        hasUserTeam && match.status == MatchStatus.IN_PROGRESS.name -> DcRed.copy(alpha = 0.75f)
         isFinal -> DcRed.copy(alpha = 0.45f)
         else -> DcStroke
     }
@@ -211,12 +213,15 @@ private fun BracketMatchCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             val status = MatchStatus.parse(match.status)
             val statusColor = when (status) {
-                MatchStatus.PENDING -> DcTextMute
-                MatchStatus.LIVE -> DcRed
+                MatchStatus.PENDING, MatchStatus.SCHEDULING -> DcTextMute
+                MatchStatus.READY -> DcGreen
+                MatchStatus.IN_PROGRESS, MatchStatus.DISPUTED, MatchStatus.NOT_PLAYED -> DcRed
+                MatchStatus.AWAITING_RESULT -> DcBlue
+                MatchStatus.RESULT_SUBMITTED, MatchStatus.ADMIN_REVIEW -> DcAmber
                 MatchStatus.FINISHED -> DcGreen
             }
             Text(
-                text = status.label.uppercase(),
+                text = status.shortLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = statusColor
             )
@@ -224,7 +229,7 @@ private fun BracketMatchCard(
             val mapText = if (match.mapIds.isNotBlank()) {
                 match.mapIds.split(",").joinToString(" / ") { MapPool.name(it) }
             } else if (clickable) {
-                "VETO КАРТ"
+                "МАТЧ-КОМНАТА"
             } else {
                 ""
             }

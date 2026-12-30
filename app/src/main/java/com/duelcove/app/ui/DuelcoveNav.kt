@@ -43,7 +43,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.duelcove.app.ui.screens.AchievementsScreen
+import com.duelcove.app.ui.screens.AdminScreen
 import com.duelcove.app.ui.screens.HomeScreen
+import com.duelcove.app.ui.screens.MatchRoomScreen
 import com.duelcove.app.ui.screens.NotificationsScreen
 import com.duelcove.app.ui.screens.OnboardingScreen
 import com.duelcove.app.ui.screens.ProfileScreen
@@ -53,7 +55,6 @@ import com.duelcove.app.ui.screens.TeamDetailScreen
 import com.duelcove.app.ui.screens.TeamsScreen
 import com.duelcove.app.ui.screens.TournamentDetailScreen
 import com.duelcove.app.ui.screens.TournamentsScreen
-import com.duelcove.app.ui.screens.VetoScreen
 import com.duelcove.app.ui.theme.DcBg
 import com.duelcove.app.ui.theme.DcRed
 import com.duelcove.app.ui.theme.DcSurface
@@ -90,7 +91,7 @@ fun DuelcoveRoot(viewModel: MainViewModel) {
         when {
             state.loading -> SplashScreen()
             state.profile == null -> OnboardingScreen(
-                onSubmit = { nickname, playerId -> viewModel.register(nickname, playerId) }
+                onSubmit = { nickname, playerId, isAdmin -> viewModel.register(nickname, playerId, isAdmin) }
             )
             else -> MainScaffold(state = state, viewModel = viewModel)
         }
@@ -188,7 +189,7 @@ private fun MainScaffold(state: MainUiState, viewModel: MainViewModel) {
                 TeamDetailScreen(id, state, viewModel, nav)
             }
             composable(
-                route = "veto/{tid}/{mid}",
+                route = "match/{tid}/{mid}",
                 arguments = listOf(
                     navArgument("tid") { type = NavType.LongType },
                     navArgument("mid") { type = NavType.StringType }
@@ -196,8 +197,9 @@ private fun MainScaffold(state: MainUiState, viewModel: MainViewModel) {
             ) { entry ->
                 val tid = entry.arguments?.getLong("tid") ?: -1L
                 val mid = android.net.Uri.decode(entry.arguments?.getString("mid") ?: "")
-                VetoScreen(tid, mid, state, viewModel, nav)
+                MatchRoomScreen(tid, mid, state, viewModel, nav)
             }
+            composable("admin") { AdminScreen(state, viewModel, nav) }
             composable("achievements") { AchievementsScreen(state, nav) }
             composable("notifications") { NotificationsScreen(state, viewModel, nav) }
             composable("stats") { StatsScreen(state, nav) }

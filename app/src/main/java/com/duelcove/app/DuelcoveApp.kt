@@ -12,6 +12,6 @@ class DuelcoveApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val db = AppDatabase.build(this)
-        repository = DuelcoveRepository(db, ProfileStore(this))
+        repository = DuelcoveRepository(applicationContext, db, ProfileStore(this))
     }
 }

@@ -6,6 +6,14 @@ enum class VetoFormat(val label: String) {
     BO3("BO3"),
     BO5("BO5");
 
+    /** Сколько карт определяется в итоговый маппул матча. */
+    val mapsInSeries: Int
+        get() = when (this) {
+            BO1 -> 1
+            BO3 -> 3
+            BO5 -> 5
+        }
+
     companion object {
         fun parse(raw: String): VetoFormat = entries.firstOrNull { it.name == raw } ?: BO1
     }
@@ -69,24 +77,32 @@ object MapPool {
     fun byId(id: String): MapInfo? = maps.firstOrNull { it.id == id }
     fun name(id: String): String = byId(id)?.name ?: id
     val ids: List<String> get() = maps.map { it.id }
+    val defaultPool: List<String> get() = ids
+
+    fun parsePool(raw: String): List<String> {
+        val chosen = raw.split(",").map { it.trim() }.filter { it in ids }.distinct()
+        return if (chosen.isEmpty()) ids else chosen
+    }
 }
 
 /**
  * Движок veto карт по правилам Standoff 2 esports:
- * BO1 — команды поочерёдно банят по 3 карты, остаётся решающая карта;
+ * BO1 — команды поочерёдно банят карты, остаётся решающая карта;
  * BO3 — по бану от каждой стороны, два пика, ещё по бану, остаётся решающая;
  * BO5 — по бану от каждой стороны, затем по два пика, остаётся решающая карта.
- * Правила описаны списком шагов, поэтому новый формат добавляется без переписывания UI.
+ * Если турнирный пул меньше 7 карт, лишние баны отбрасываются с конца,
+ * чтобы карты никогда не закончились раньше итогового набора.
  */
 object VetoEngine {
-    fun steps(format: VetoFormat): List<VetoStep> = when (format) {
-        VetoFormat.BO1 -> List(3) {
-            listOf(
-                VetoStep(VetoSide.FIRST, VetoActionType.BAN),
-                VetoStep(VetoSide.SECOND, VetoActionType.BAN)
-            )
-        }.flatten().mapIndexed { index, step -> step.copy(mapNumber = index + 1) }
-
+    private fun baseSteps(format: VetoFormat): List<VetoStep> = when (format) {
+        VetoFormat.BO1 -> listOf(
+            VetoStep(VetoSide.FIRST, VetoActionType.BAN, 1),
+            VetoStep(VetoSide.SECOND, VetoActionType.BAN, 2),
+            VetoStep(VetoSide.FIRST, VetoActionType.BAN, 3),
+            VetoStep(VetoSide.SECOND, VetoActionType.BAN, 4),
+            VetoStep(VetoSide.FIRST, VetoActionType.BAN, 5),
+            VetoStep(VetoSide.SECOND, VetoActionType.BAN, 6)
+        )
         VetoFormat.BO3 -> listOf(
             VetoStep(VetoSide.FIRST, VetoActionType.BAN, 1),
             VetoStep(VetoSide.SECOND, VetoActionType.BAN, 2),
@@ -95,7 +111,6 @@ object VetoEngine {
             VetoStep(VetoSide.FIRST, VetoActionType.BAN, 5),
             VetoStep(VetoSide.SECOND, VetoActionType.BAN, 6)
         )
-
         VetoFormat.BO5 -> listOf(
             VetoStep(VetoSide.FIRST, VetoActionType.BAN, 1),
             VetoStep(VetoSide.SECOND, VetoActionType.BAN, 2),
@@ -106,36 +121,55 @@ object VetoEngine {
         )
     }
 
-    fun stepCount(format: VetoFormat): Int = steps(format).size
+    /** Можно ли провести veto в формате [format] на пуле из [poolSize] карт. */
+    fun isPoolValid(format: VetoFormat, poolSize: Int): Boolean =
+        poolSize >= format.mapsInSeries && steps(format, poolSize).isNotEmpty()
 
-    fun stepAt(format: VetoFormat, index: Int): VetoStep? = steps(format).getOrNull(index)
+    fun steps(format: VetoFormat, poolSize: Int = MapPool.ids.size): List<VetoStep> {
+        if (poolSize < format.mapsInSeries) return emptyList()
+        val base = baseSteps(format)
+        // Одна карта всегда остаётся решающей, поэтому действий не больше, чем poolSize - 1.
+        val maxActions = poolSize - 1
+        if (base.size <= maxActions) return base
+        val result = base.toMutableList()
+        while (result.size > maxActions) {
+            val index = result.indexOfLast { it.action == VetoActionType.BAN }
+            if (index < 0) return emptyList()
+            result.removeAt(index)
+        }
+        return result
+    }
+
+    fun stepCount(format: VetoFormat, poolSize: Int = MapPool.ids.size): Int =
+        steps(format, poolSize).size
+
+    fun stepAt(format: VetoFormat, index: Int, poolSize: Int = MapPool.ids.size): VetoStep? =
+        steps(format, poolSize).getOrNull(index)
+
+    /** Карты, которые ещё не участвовали в veto. */
+    fun deciderMapIds(poolIds: List<String>, takenMapIds: List<String>): List<String> =
+        poolIds.filter { it !in takenMapIds }
 
     /**
      * Итоговый маппул матча после завершения всех шагов.
      * [takenMapIds] — карты в порядке действий (баны и пики).
      * Результат: выбранные карты (PICK) по порядку, затем оставшаяся решающая карта.
      */
-    fun deciderMapIds(takenMapIds: List<String>): List<String> =
-        MapPool.ids.filter { it !in takenMapIds }
-
     fun resultMaps(
         format: VetoFormat,
+        poolIds: List<String>,
         actions: List<VetoActionType>,
         mapIds: List<String>
     ): List<String> {
-        require(actions.size == steps(format).size) { "Veto ещё не завершено" }
+        require(actions.size == stepCount(format, poolIds.size)) { "Veto ещё не завершено" }
         val picks = actions.indices
             .filter { actions[it] == VetoActionType.PICK }
             .map { mapIds[it] }
-        val remaining = deciderMapIds(mapIds)
-        return when (format) {
-            VetoFormat.BO1 -> remaining.take(1)
-            VetoFormat.BO3 -> (picks + remaining).take(3)
-            VetoFormat.BO5 -> (picks + remaining).take(5)
-        }
+        val remaining = deciderMapIds(poolIds, mapIds)
+        return (picks + remaining).distinct().take(format.mapsInSeries)
     }
 
-    /** Проверка, что карта ещё доступна для выбора. */
-    fun isAvailable(mapId: String, takenMapIds: List<String>): Boolean =
-        mapId in MapPool.ids && mapId !in takenMapIds
+    /** Проверка, что карта есть в пуле турнира и ещё доступна для выбора. */
+    fun isAvailable(mapId: String, takenMapIds: List<String>, poolIds: List<String> = MapPool.ids): Boolean =
+        mapId in poolIds && mapId !in takenMapIds
 }

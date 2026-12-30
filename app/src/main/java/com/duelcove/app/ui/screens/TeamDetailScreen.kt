@@ -83,7 +83,11 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
     val members = state.membersOf(teamId).sortedWith(compareByDescending<com.duelcove.app.data.db.TeamMemberEntity> { it.isCaptain }.thenBy { it.id })
     val myMember = members.firstOrNull { it.isUser }
     val isMember = myMember != null
-    val isCaptain = myMember?.isCaptain == true || team.isUserCreated
+    val isCaptain = if (state.onlineConfigured) {
+        myMember?.isCaptain == true
+    } else {
+        myMember?.isCaptain == true || team.isUserCreated
+    }
     val points = StatsCalculator.teamRatingPoints(team.wins, team.matches)
     val winRate = if (team.matches == 0) 0 else Math.round(team.wins * 100.0 / team.matches).toInt()
 
@@ -180,7 +184,7 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
             ) {
                 if (isMember && !isCaptain) {
                     Text(
-                        text = "Вы участник команды «${team.name}». Можно регистрироваться на турниры в её составе.",
+                        text = "Вы участник команды «${team.name}». Участвовать в турнирах может команда из 5 игроков; регистрирует её капитан.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextDim
                     )
@@ -341,7 +345,7 @@ private fun AddMemberDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Игрок добавляется локально на этом устройстве. ID игрока Standoff 2 указывается вручную.",
+                    "Игрок добавляется в состав команды. ID игрока Standoff 2 указывается вручную и не проверяется через игру.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )

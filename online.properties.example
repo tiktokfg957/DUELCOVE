@@ -1,0 +1,12 @@
+# Параметры онлайн-бэкенда Supabase для локальной сборки DUELCOVE.
+# Скопируйте файл в online.properties (он в .gitignore) и впишите значения
+# из Supabase Dashboard → Project Settings → API:
+#   supabaseUrl     — Project URL, например https://abcdefgh.supabase.co
+#   supabaseAnonKey — публичный anon / publishable ключ (НЕ service_role!)
+#
+# В GitHub Actions те же значения задаются секретами
+# DUELCOVE_SUPABASE_URL и DUELCOVE_SUPABASE_ANON_KEY.
+# Если параметры не заданы, приложение работает в локальном режиме
+# и честно показывает это в интерфейсе.
+supabaseUrl=
+supabaseAnonKey=

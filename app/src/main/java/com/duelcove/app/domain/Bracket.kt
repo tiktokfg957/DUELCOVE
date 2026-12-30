@@ -1,7 +1,5 @@
 package com.duelcove.app.domain
 
-import java.util.Random
-
 /** Матч турнирной сетки (модель без привязки к базе данных). */
 data class BracketMatch(
     val id: String,
@@ -18,17 +16,11 @@ data class BracketMatch(
     val mapIds: String = ""
 )
 
-data class BracketRoundResult(
-    val matches: List<BracketMatch>,
-    val completed: List<BracketMatch>,
-    val championId: Long?,
-    val finished: Boolean
-)
-
 /**
  * Одно eliminación (single elimination) для команд.
  * Движок чистый: не зависит от Android и базы данных, поэтому его легко тестировать.
- * Одна и та же сетка используется и для квалификации, и для основного турнира.
+ * Победители определяются только подтверждёнными результатами или решением администратора.
+ * Случайная симуляция матчей в движке отсутствует.
  */
 object BracketEngine {
     fun matchId(tournamentId: Long, stage: String, round: Int, slot: Int): String =
@@ -121,50 +113,48 @@ object BracketEngine {
     }
 
     /**
-     * Проводит следующий раунд: доигрывает все матчи самого раннего раунда,
-     * где есть готовые пары, и передаёт победителей дальше.
-     * [seriesFormat] — формат серии (BO1/BO3/BO5), от него зависит счёт.
+     * Применяет подтверждённый результат матча: фиксирует победителя, счёт и передаёт
+     * победителя в следующий раунд. Если матч финальный, возвращает обновлённую сетку.
      */
-    fun playNextRound(
+    fun applyResult(
         tournamentId: Long,
+        stage: String,
         matches: List<BracketMatch>,
-        rng: Random,
-        stage: String = TournamentStage.MAIN.name,
-        seriesFormat: VetoFormat = VetoFormat.BO1
-    ): BracketRoundResult {
-        val rounds = matches.maxOfOrNull { it.round } ?: 0
-        if (rounds == 0) return BracketRoundResult(matches, emptyList(), null, false)
-
+        matchId: String,
+        winnerId: Long,
+        scoreA: Int,
+        scoreB: Int
+    ): List<BracketMatch> {
         val byId = matches.associateBy { it.id }.toMutableMap()
-        settleMap(tournamentId, stage, rounds, byId)
+        val current = byId[matchId] ?: return matches
+        if (current.finished) return matches
+        val valid = winnerId == current.teamAId || winnerId == current.teamBId
+        if (!valid) return matches
+        byId[matchId] = current.copy(
+            scoreA = scoreA,
+            scoreB = scoreB,
+            finished = true,
+            winnerId = winnerId,
+            status = MatchStatus.FINISHED.name
+        )
+        val rounds = matches.maxOfOrNull { it.round } ?: current.round
+        propagate(tournamentId, stage, rounds, byId)
+        return byId.values.sortedWith(compareBy({ it.round }, { it.slot }))
+    }
 
-        val pending = byId.values
-            .filter { !it.finished && it.teamAId != null && it.teamBId != null }
-            .sortedWith(compareBy({ it.round }, { it.slot }))
-        val completed = mutableListOf<BracketMatch>()
-
-        if (pending.isNotEmpty()) {
-            val round = pending.first().round
-            for (m in pending.filter { it.round == round }) {
-                val aWins = rng.nextBoolean()
-                val (winnerScore, loserScore) = seriesScore(seriesFormat, rng)
-                val done = m.copy(
-                    scoreA = if (aWins) winnerScore else loserScore,
-                    scoreB = if (aWins) loserScore else winnerScore,
-                    finished = true,
-                    winnerId = if (aWins) m.teamAId else m.teamBId,
-                    status = MatchStatus.FINISHED.name
-                )
-                byId[done.id] = done
-                completed += done
-            }
-            settleMap(tournamentId, stage, rounds, byId)
-        }
-
-        val champion = byId[matchId(tournamentId, stage, rounds, 0)]?.winnerId
-        val sorted = byId.values.sortedWith(compareBy({ it.round }, { it.slot }))
-        val finished = champion != null && sorted.all { it.finished }
-        return BracketRoundResult(sorted, completed, champion, finished)
+    /**
+     * Откатывает участника из следующего раунда (для переигровки матча).
+     * Если следующий матч уже завершён или начат, откат невозможен.
+     */
+    fun canReplay(matches: List<BracketMatch>, matchId: String): Boolean {
+        val current = matches.firstOrNull { it.id == matchId } ?: return false
+        if (!current.finished || current.winnerId == null) return true
+        val next = matches.firstOrNull { it.round == current.round + 1 && it.slot == current.slot / 2 }
+            ?: return true
+        if (next.finished) return false
+        // Следующий матч ещё не организован: переигровка безопасна.
+        return next.status == MatchStatus.PENDING.name ||
+            next.teamAId == null || next.teamBId == null
     }
 
     /** Победители указанного раунда (для определения прошедших квалификацию). */
@@ -172,12 +162,6 @@ object BracketEngine {
         matches.filter { it.round == round && it.finished }
             .sortedBy { it.slot }
             .mapNotNull { it.winnerId }
-
-    private fun seriesScore(format: VetoFormat, rng: Random): Pair<Int, Int> = when (format) {
-        VetoFormat.BO1 -> 13 to rng.nextInt(12)
-        VetoFormat.BO3 -> 2 to rng.nextInt(2)
-        VetoFormat.BO5 -> 3 to rng.nextInt(3)
-    }
 
     private fun settle(
         tournamentId: Long,
@@ -187,11 +171,11 @@ object BracketEngine {
         if (list.isEmpty()) return list
         val rounds = list.maxOf { it.round }
         val byId = list.associateBy { it.id }.toMutableMap()
-        settleMap(tournamentId, stage, rounds, byId)
+        propagate(tournamentId, stage, rounds, byId)
         return byId.values.sortedWith(compareBy({ it.round }, { it.slot }))
     }
 
-    private fun settleMap(
+    private fun propagate(
         tournamentId: Long,
         stage: String,
         rounds: Int,
@@ -237,26 +221,13 @@ object BracketEngine {
                 } else {
                     next.copy(teamBId = m.winnerId)
                 }
-                val withStatus = if (
-                    !updated.finished && updated.teamAId != null && updated.teamBId != null
-                ) {
-                    updated.copy(status = MatchStatus.LIVE.name)
+                val withStatus = if (updated != next) {
+                    updated.copy(status = MatchStatus.PENDING.name)
                 } else {
                     updated
                 }
                 if (withStatus != next) {
                     byId[nextId] = withStatus
-                    changed = true
-                }
-            }
-            // Матчи с двумя командами и без результата считаются идущими.
-            for (m in byId.values.toList()) {
-                if (!m.finished && m.teamAId != null && m.teamBId != null && m.status != MatchStatus.LIVE.name) {
-                    byId[m.id] = m.copy(status = MatchStatus.LIVE.name)
-                    changed = true
-                }
-                if (!m.finished && (m.teamAId == null || m.teamBId == null) && m.status != MatchStatus.PENDING.name) {
-                    byId[m.id] = m.copy(status = MatchStatus.PENDING.name)
                     changed = true
                 }
             }

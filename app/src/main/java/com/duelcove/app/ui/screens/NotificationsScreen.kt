@@ -37,7 +37,7 @@ import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcHeader
 import com.duelcove.app.ui.DcSecondaryButton
 import com.duelcove.app.ui.EmptyState
-import com.duelcove.app.ui.LocalModeNote
+import com.duelcove.app.ui.SyncNote
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
 import com.duelcove.app.ui.notificationIcon
@@ -65,8 +65,8 @@ fun NotificationsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHo
             )
         }
         item {
-            LocalModeNote(
-                text = "Это внутренние уведомления приложения. Системные push-уведомления требуют сервера и в версии 0.1.0 не отправляются.",
+            SyncNote(
+                online = state.snapshot.online,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }

@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.duelcove.app.DuelcoveApp
+import com.duelcove.app.data.DuelcoveRepository
+import com.duelcove.app.domain.MapScore
+import com.duelcove.app.domain.ResultRule
 import com.duelcove.app.domain.VetoFormat
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,8 +29,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Профиль
-    fun register(nickname: String, playerId: String) {
-        viewModelScope.launch { repository.register(nickname, playerId) }
+    fun register(nickname: String, playerId: String, isAdmin: Boolean) {
+        viewModelScope.launch { repository.register(nickname, playerId, isAdmin) }
     }
 
     fun updateProfile(nickname: String, playerId: String) {
@@ -61,20 +64,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         description: String,
         maxTeams: Int,
         qualifierCount: Int,
+        qualificationDays: Int,
         matchFormat: VetoFormat,
+        mapPool: List<String>,
+        resultRule: ResultRule,
+        resultRulesText: String,
         startAt: Long
     ) {
         viewModelScope.launch {
-            repository.createTournament(title, description, maxTeams, qualifierCount, matchFormat, startAt)
+            repository.createTournament(
+                title, description, maxTeams, qualifierCount, qualificationDays,
+                matchFormat, mapPool, resultRule, resultRulesText, startAt
+            )
         }
+    }
+
+    fun updateTournamentSettings(
+        tournamentId: Long,
+        qualificationDays: Int,
+        qualifierCount: Int,
+        matchFormat: VetoFormat,
+        mapPool: List<String>,
+        resultRule: ResultRule,
+        resultRulesText: String
+    ) {
+        viewModelScope.launch {
+            repository.updateTournamentSettings(
+                tournamentId, qualificationDays, qualifierCount, matchFormat,
+                mapPool, resultRule, resultRulesText
+            )
+        }
+    }
+
+    fun startRegistration(tournamentId: Long) {
+        viewModelScope.launch { repository.startRegistration(tournamentId) }
     }
 
     fun registerForTournament(tournamentId: Long, teamId: Long?) {
         viewModelScope.launch { repository.registerForTournament(tournamentId, teamId) }
     }
 
-    fun cancelRegistration(tournamentId: Long) {
-        viewModelScope.launch { repository.cancelRegistration(tournamentId) }
+    fun cancelRegistration(tournamentId: Long, teamId: Long? = null) {
+        viewModelScope.launch { repository.cancelRegistration(tournamentId, teamId) }
     }
 
     fun promoteWildcard(tournamentId: Long, participantId: Long) {
@@ -89,17 +120,107 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repository.startTournament(tournamentId) }
     }
 
-    fun playNextRound(tournamentId: Long) {
-        viewModelScope.launch { repository.playNextRound(tournamentId) }
+    fun finishQualification(tournamentId: Long) {
+        viewModelScope.launch { repository.finishQualification(tournamentId) }
     }
 
-    // Veto карт
-    fun startVeto(tournamentId: Long, matchId: String) {
-        viewModelScope.launch { repository.startVeto(tournamentId, matchId) }
+    fun startMain(tournamentId: Long) {
+        viewModelScope.launch { repository.startMain(tournamentId) }
+    }
+
+    fun finishTournament(tournamentId: Long) {
+        viewModelScope.launch { repository.finishTournament(tournamentId) }
+    }
+
+    fun excludeTeam(tournamentId: Long, participantId: Long, reason: String) {
+        viewModelScope.launch { repository.excludeTeam(tournamentId, participantId, reason) }
+    }
+
+    fun processDeadlines() {
+        viewModelScope.launch { repository.processDeadlines() }
+    }
+
+    fun refreshOnline() {
+        viewModelScope.launch { repository.refreshOnline() }
+    }
+
+    // Матч-комната
+    fun startVeto(matchId: String) {
+        viewModelScope.launch { repository.startVeto(matchId) }
     }
 
     fun vetoChoose(matchId: String, mapId: String) {
         viewModelScope.launch { repository.vetoChoose(matchId, mapId) }
+    }
+
+    fun setMatchSchedule(matchId: String, timeMillis: Long) {
+        viewModelScope.launch { repository.setMatchSchedule(matchId, timeMillis) }
+    }
+
+    fun setReady(matchId: String, teamId: Long, ready: Boolean) {
+        viewModelScope.launch { repository.setReady(matchId, teamId, ready) }
+    }
+
+    fun markLobbyCreated(matchId: String) {
+        viewModelScope.launch { repository.markLobbyCreated(matchId) }
+    }
+
+    fun startMatch(matchId: String) {
+        viewModelScope.launch { repository.startMatch(matchId) }
+    }
+
+    fun endMatch(matchId: String) {
+        viewModelScope.launch { repository.endMatch(matchId) }
+    }
+
+    fun submitResult(
+        matchId: String,
+        submittedByTeamId: Long,
+        winnerId: Long,
+        scoreA: Int,
+        scoreB: Int,
+        mapScores: List<MapScore>,
+        comment: String,
+        screenshotUri: String?
+    ) {
+        viewModelScope.launch {
+            repository.submitResult(
+                matchId, submittedByTeamId, winnerId, scoreA, scoreB,
+                mapScores, comment, screenshotUri
+            )
+        }
+    }
+
+    fun confirmResult(matchId: String, teamId: Long) {
+        viewModelScope.launch { repository.confirmResult(matchId, teamId) }
+    }
+
+    fun disputeResult(matchId: String, teamId: Long, reason: String) {
+        viewModelScope.launch { repository.disputeResult(matchId, teamId, reason) }
+    }
+
+    fun adminMatchAction(
+        matchId: String,
+        action: DuelcoveRepository.AdminMatchAction,
+        winnerTeamId: Long = 0,
+        reason: String = "",
+        scheduledAt: Long = 0
+    ) {
+        viewModelScope.launch {
+            repository.adminMatchAction(matchId, action, winnerTeamId, reason, scheduledAt)
+        }
+    }
+
+    fun sendMessage(matchId: String, text: String) {
+        viewModelScope.launch { repository.sendMessage(matchId, text) }
+    }
+
+    fun createTicket(matchId: String, tournamentId: Long, text: String) {
+        viewModelScope.launch { repository.createTicket(matchId, tournamentId, text) }
+    }
+
+    fun resolveTicket(ticketId: Long, reply: String) {
+        viewModelScope.launch { repository.resolveTicket(ticketId, reply) }
     }
 
     // Уведомления

@@ -1,7 +1,9 @@
 package com.duelcove.app.ui
 
 import com.duelcove.app.data.AppSnapshot
+import com.duelcove.app.data.db.AdminTicketEntity
 import com.duelcove.app.data.db.BracketMatchEntity
+import com.duelcove.app.data.db.MatchMessageEntity
 import com.duelcove.app.data.db.TeamEntity
 import com.duelcove.app.data.db.TeamMemberEntity
 import com.duelcove.app.data.db.TournamentEntity
@@ -50,6 +52,9 @@ data class MainUiState(
     val unreadNotifications: Int = 0
 ) {
     val profile: UserProfile? get() = snapshot.profile
+    val isAdmin: Boolean get() = snapshot.profile?.isAdmin == true
+    val onlineConfigured: Boolean get() = snapshot.online.configured
+    val onlineConnected: Boolean get() = snapshot.online.configured && snapshot.online.connected
 }
 
 /** Преобразует сохранённые данные в состояние интерфейса. Чистая функция. */
@@ -65,7 +70,9 @@ object StateMapper {
         val stats = StatsCalculator.compute(records, tournamentsPlayed)
 
         val myMemberships = snapshot.teamMembers.filter { it.isUser }
-        val isCaptain = myMemberships.any { it.isCaptain } || snapshot.teams.any { it.isUserCreated }
+        val isCaptain = myMemberships.any { it.isCaptain } || snapshot.teams.any {
+            it.isUserCreated && (snapshot.profile == null || it.captainUserId.isBlank() || it.captainUserId == snapshot.profile.userId)
+        }
         val input = AchievementInput(
             registered = snapshot.profile != null,
             tournamentsParticipated = stats.tournaments,
@@ -85,7 +92,7 @@ object StateMapper {
         val myTeamIds = myMemberships.map { it.teamId }.toSet()
         val teamsById = snapshot.teams.associateBy { it.id }
 
-        // Рейтинг команд строится только по реальным командам из локальной базы.
+        // Рейтинг команд строится только по реальным командам.
         val teamRatings = snapshot.teams
             .map { team ->
                 TeamRating(
@@ -137,7 +144,9 @@ object StateMapper {
 fun MainUiState.nearestTournament(): TournamentEntity? {
     val reg = snapshot.tournaments.filter { it.status == TournamentStatus.REG_OPEN.name }
     val active = snapshot.tournaments.filter {
-        it.status == TournamentStatus.QUALIFICATION.name || it.status == TournamentStatus.MAIN.name
+        it.status == TournamentStatus.QUALIFICATION.name ||
+            it.status == TournamentStatus.QUALIFICATION_FINISHED.name ||
+            it.status == TournamentStatus.MAIN.name
     }
     return reg.minByOrNull { it.startAt } ?: active.firstOrNull()
 }
@@ -164,3 +173,48 @@ fun MainUiState.vetoSessionOf(matchId: String): VetoSessionEntity? =
 
 fun MainUiState.vetoActionsOf(matchId: String): List<VetoActionEntity> =
     snapshot.vetoActions.filter { it.matchId == matchId }.sortedBy { it.step }
+
+fun MainUiState.messagesOf(matchId: String): List<MatchMessageEntity> =
+    snapshot.matchMessages.filter { it.matchId == matchId }
+        .sortedWith(compareBy({ it.createdAt }, { it.id }))
+
+fun MainUiState.ticketsOfTournament(tournamentId: Long): List<AdminTicketEntity> =
+    snapshot.tickets.filter { it.tournamentId == tournamentId }
+        .sortedByDescending { it.createdAt }
+
+fun MainUiState.openTicketCount(): Int =
+    snapshot.tickets.count { it.status == "OPEN" }
+
+/**
+ * Может ли текущий пользователь действовать от имени команды матча.
+ * В онлайн-режиме — только капитан команды (проверяет и сервер).
+ * В локальном режиме — капитан команды или организатор (ведёт обе команды с одного устройства).
+ */
+fun MainUiState.canActForTeam(teamId: Long): Boolean {
+    val current = profile ?: return false
+    val team = teamById(teamId) ?: return false
+    if (onlineConfigured) {
+        if (!onlineConnected) return false
+        return team.captainUserId == current.userId
+    }
+    if (current.isAdmin) return true
+    return if (team.captainUserId.isNotBlank()) team.captainUserId == current.userId
+    else team.isUserCreated && team.captainName == current.nickname
+}
+
+/** Может ли пользователь писать в чат матч-комнаты. */
+fun MainUiState.canChatIn(match: BracketMatchEntity): Boolean {
+    if (!onlineConfigured && isAdmin) return true
+    val teamIds = listOfNotNull(match.teamAId, match.teamBId)
+    return teamIds.any { canActForTeam(it) }
+}
+
+/** Участвует ли команда пользователя в матче. */
+fun MainUiState.isUserInMatch(match: BracketMatchEntity): Boolean {
+    val current = profile ?: return false
+    val teamIds = listOfNotNull(match.teamAId, match.teamBId)
+    return teamIds.any { tid ->
+        val team = teamById(tid)
+        team != null && (team.captainUserId == current.userId || (team.captainUserId.isBlank() && team.isUserCreated))
+    }
+}

@@ -33,7 +33,7 @@ import com.duelcove.app.domain.DateFormat
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcHeader
 import com.duelcove.app.ui.DcProgress
-import com.duelcove.app.ui.LocalModeNote
+import com.duelcove.app.ui.SyncNote
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.achievementIcon
 import com.duelcove.app.ui.theme.DcGreen
@@ -97,8 +97,8 @@ fun AchievementsScreen(state: MainUiState, nav: NavHostController) {
             }
         }
         item {
-            LocalModeNote(
-                text = "Достижения считаются по вашим локальным данным: профилю, командам и сыгранным матчам.",
+            SyncNote(
+                online = state.snapshot.online,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }

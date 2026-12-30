@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -51,12 +52,13 @@ import com.duelcove.app.ui.DcHeader
 import com.duelcove.app.ui.DcPrimaryButton
 import com.duelcove.app.ui.DcSecondaryButton
 import com.duelcove.app.ui.DcTextField
-import com.duelcove.app.ui.LocalModeNote
+import com.duelcove.app.ui.SyncNote
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
 import com.duelcove.app.ui.MonogramAvatar
 import com.duelcove.app.ui.SectionHeader
 import com.duelcove.app.ui.StatTile
+import com.duelcove.app.ui.theme.DcAmber
 import com.duelcove.app.ui.theme.DcGreen
 import com.duelcove.app.ui.theme.DcRed
 import com.duelcove.app.ui.theme.DcRedSoft
@@ -79,7 +81,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
         item {
             DcHeader(
                 title = "Профиль",
-                subtitle = "Локальный профиль бойца",
+                subtitle = if (state.onlineConfigured) "Онлайн-профиль бойца" else "Локальный профиль бойца",
                 actions = {
                     IconButton(onClick = { showEdit = true }) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Изменить профиль", tint = DcRed)
@@ -111,17 +113,31 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                             color = DcTextDim
                         )
                         Spacer(Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(DcRedSoft)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "ID УКАЗАН ПОЛЬЗОВАТЕЛЕМ",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DcRed
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(DcRedSoft)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "ID УКАЗАН ПОЛЬЗОВАТЕЛЕМ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DcRed
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (profile.isAdmin) DcAmber.copy(alpha = 0.2f) else DcSurfaceHigh)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (profile.isAdmin) "ОРГАНИЗАТОР" else "ИГРОК",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (profile.isAdmin) DcAmber else DcTextDim
+                                )
+                            }
                         }
                     }
                 }
@@ -156,6 +172,14 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                     .padding(horizontal = 20.dp, vertical = 4.dp),
                 contentPadding = 6.dp
             ) {
+                if (profile.isAdmin) {
+                    MenuRow(
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        title = "Административная панель",
+                        subtitle = "Турниры, матчи, споры и технические победы",
+                        onClick = { nav.navigate("admin") }
+                    )
+                }
                 MenuRow(
                     icon = Icons.Rounded.History,
                     title = "Статистика и история",
@@ -177,7 +201,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                 MenuRow(
                     icon = Icons.Rounded.Info,
                     title = "О приложении",
-                    subtitle = "DUELCOVE 0.1.0",
+                    subtitle = "DUELCOVE 0.2.0",
                     showDivider = false,
                     onClick = { showAbout = true }
                 )
@@ -185,15 +209,15 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
         }
 
         item {
-            LocalModeNote(
-                text = "Локальный режим: профиль, команды, результаты и достижения хранятся на этом устройстве. Они не синхронизируются с другими игроками.",
+            SyncNote(
+                online = state.snapshot.online,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
         }
 
         item {
             Text(
-                text = "DUELCOVE 0.1.0 • локальная командная сборка",
+                text = "DUELCOVE 0.2.0 • командные турниры Standoff 2",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -216,7 +240,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
         )
     }
     if (showAbout) {
-        AboutDialog(onDismiss = { showAbout = false })
+        AboutDialog(onlineConfigured = state.onlineConfigured, onDismiss = { showAbout = false })
     }
 }
 
@@ -333,7 +357,7 @@ private fun EditProfileDialog(
 }
 
 @Composable
-private fun AboutDialog(onDismiss: () -> Unit) {
+private fun AboutDialog(onlineConfigured: Boolean, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = DcSurface,
@@ -342,31 +366,26 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Версия 0.1.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
+                Text("Версия 0.2.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "DUELCOVE — платформа для сообщества Standoff 2: командные турниры 5 на 5 с квалификацией, основным этапом, сетками, veto карт, рейтингами, статистикой и достижениями. Участие бесплатное, без взносов и денежных призов.",
+                    text = "DUELCOVE — платформа организации командных турниров Standoff 2 5 на 5: квалификация с отдельной сеткой и сроком 1–5 дней, основной турнир, матч-комнаты, чат командиров, Ban/Pick карт, выбор создателя лобби, подтверждение результатов и административная панель. Участие бесплатное, без взносов и денежных призов.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Приложение работает локально: турниры, команды, сетки, veto и результаты хранятся только на этом устройстве (Room и DataStore) и не синхронизируются с другими устройствами. Это не онлайн-платформа и не подключение к Standoff 2.",
+                    text = if (onlineConfigured) "Онлайн-режим: данные турниров, матч-комнат, чата, Ban/Pick и результатов синхронизируются через сервер Supabase. Room — локальный кэш. Матчи проводятся вручную в Standoff 2." else "Локальный режим: сервер не настроен (нет ключей Supabase в сборке). Турниры, чат и результаты хранятся только на этом устройстве и не видны другим игрокам. Это не онлайн-синхронизация.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "ID игрока Standoff 2 вводится вручную и не подтверждается официальной интеграцией. Системные push-уведомления не отправляются: уведомления внутренние.",
+                    text = "DUELCOVE не запускает Standoff 2, не добавляет игроков в друзья и не создаёт игровое лобби. Игровые ID вводятся вручную и не подтверждаются официальной интеграцией. Уведомления внутренние, push-уведомления не отправляются.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Архитектура готова к подключению сервера: все операции проходят через репозиторий данных.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DcTextMute
-                )
+
             }
         },
         confirmButton = {
