@@ -45,7 +45,6 @@ import com.duelcove.app.ui.DcHeader
 import com.duelcove.app.ui.DcPrimaryButton
 import com.duelcove.app.ui.DcSecondaryButton
 import com.duelcove.app.ui.DcTextField
-import com.duelcove.app.ui.DemoBadge
 import com.duelcove.app.ui.EmblemPalettes
 import com.duelcove.app.ui.EmptyState
 import com.duelcove.app.ui.LocalModeNote
@@ -83,7 +82,7 @@ fun TeamsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
         }
         item {
             LocalModeNote(
-                text = "Демо-режим: чужие команды — тестовые данные. Созданные вами команды хранятся на устройстве.",
+                text = "Локальный режим: команды, составы и статистика хранятся только на этом устройстве.",
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }
@@ -168,8 +167,7 @@ fun TeamsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
                             style = MaterialTheme.typography.labelMedium,
                             color = DcGreen
                         )
-                        Spacer(Modifier.weight(1f))
-                        if (team.isDemo) DemoBadge("ДЕМО")
+
                     }
                 }
             }
@@ -215,7 +213,7 @@ fun CreateTeamDialog(
                         if (nameError != null) nameError = Validation.teamNameError(it)
                     },
                     label = "Название команды",
-                    placeholder = "Например, Crimson Wolves",
+                    placeholder = "Например, Северный Ветер",
                     error = nameError
                 )
                 Spacer(Modifier.height(10.dp))

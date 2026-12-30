@@ -1,15 +1,18 @@
 package com.duelcove.app.ui
 
 import com.duelcove.app.data.AppSnapshot
-import com.duelcove.app.data.SeedData
+import com.duelcove.app.data.db.BracketMatchEntity
 import com.duelcove.app.data.db.TeamEntity
 import com.duelcove.app.data.db.TeamMemberEntity
 import com.duelcove.app.data.db.TournamentEntity
+import com.duelcove.app.data.db.VetoActionEntity
+import com.duelcove.app.data.db.VetoSessionEntity
 import com.duelcove.app.domain.AchievementInput
 import com.duelcove.app.domain.AchievementProgress
 import com.duelcove.app.domain.Achievements
 import com.duelcove.app.domain.MatchOutcome
 import com.duelcove.app.domain.StatsCalculator
+import com.duelcove.app.domain.TournamentStage
 import com.duelcove.app.domain.TournamentStatus
 import com.duelcove.app.domain.UserMatchRecord
 import com.duelcove.app.domain.UserProfile
@@ -79,22 +82,10 @@ object StateMapper {
         }
         val unlockedCount = progress.count { it.unlocked }
 
-        val ratings = mutableListOf<PlayerRating>()
-        ratings += SeedData.players.map { PlayerRating(it.name, it.tag, it.points, it.wins, it.matches, false) }
-        val profile = snapshot.profile
-        if (profile != null) {
-            ratings += PlayerRating(
-                name = profile.nickname,
-                tag = "ВЫ",
-                points = stats.ratingPoints,
-                wins = stats.wins,
-                matches = stats.matches,
-                isUser = true
-            )
-        }
-        val topPlayers = ratings.sortedWith(compareByDescending<PlayerRating> { it.points }.thenByDescending { it.wins })
-
         val myTeamIds = myMemberships.map { it.teamId }.toSet()
+        val teamsById = snapshot.teams.associateBy { it.id }
+
+        // Рейтинг команд строится только по реальным командам из локальной базы.
         val teamRatings = snapshot.teams
             .map { team ->
                 TeamRating(
@@ -104,6 +95,28 @@ object StateMapper {
                 )
             }
             .sortedWith(compareByDescending<TeamRating> { it.points }.thenByDescending { it.team.wins })
+
+        // Рейтинг игроков — только реальные участники составов команд.
+        val playerMap = linkedMapOf<String, PlayerRating>()
+        for (member in snapshot.teamMembers) {
+            val team = teamsById[member.teamId] ?: continue
+            val key = "${member.name.lowercase()}|${member.playerId.lowercase()}"
+            val points = StatsCalculator.teamRatingPoints(team.wins, team.matches)
+            val existing = playerMap[key]
+            if (existing == null || points > existing.points) {
+                playerMap[key] = PlayerRating(
+                    name = member.name,
+                    tag = team.tag,
+                    points = points,
+                    wins = team.wins,
+                    matches = team.matches,
+                    isUser = member.isUser
+                )
+            }
+        }
+        val topPlayers = playerMap.values.sortedWith(
+            compareByDescending<PlayerRating> { it.points }.thenByDescending { it.wins }
+        )
 
         return MainUiState(
             loading = false,
@@ -122,18 +135,32 @@ object StateMapper {
 
 /** Ближайший турнир для главного экрана. */
 fun MainUiState.nearestTournament(): TournamentEntity? {
-    val upcoming = snapshot.tournaments.filter {
-        it.status == TournamentStatus.REG_OPEN.name || it.status == TournamentStatus.SOON.name
+    val reg = snapshot.tournaments.filter { it.status == TournamentStatus.REG_OPEN.name }
+    val active = snapshot.tournaments.filter {
+        it.status == TournamentStatus.QUALIFICATION.name || it.status == TournamentStatus.MAIN.name
     }
-    val live = snapshot.tournaments.filter { it.status == TournamentStatus.LIVE.name }
-    return upcoming.minByOrNull { it.startAt } ?: live.firstOrNull()
+    return reg.minByOrNull { it.startAt } ?: active.firstOrNull()
 }
 
 fun MainUiState.participantsOf(tournamentId: Long) =
     snapshot.participants.filter { it.tournamentId == tournamentId }
 
-fun MainUiState.matchesOf(tournamentId: Long) =
-    snapshot.bracketMatches.filter { it.tournamentId == tournamentId }
+fun MainUiState.matchesOf(tournamentId: Long, stage: TournamentStage? = null): List<BracketMatchEntity> =
+    snapshot.bracketMatches
+        .filter { it.tournamentId == tournamentId && (stage == null || it.stage == stage.name) }
+        .sortedWith(compareBy({ it.round }, { it.slot }))
 
 fun MainUiState.membersOf(teamId: Long) =
     snapshot.teamMembers.filter { it.teamId == teamId }
+
+fun MainUiState.teamById(id: Long?): TeamEntity? =
+    if (id == null) null else snapshot.teams.firstOrNull { it.id == id }
+
+fun MainUiState.matchById(matchId: String): BracketMatchEntity? =
+    snapshot.bracketMatches.firstOrNull { it.matchId == matchId }
+
+fun MainUiState.vetoSessionOf(matchId: String): VetoSessionEntity? =
+    snapshot.vetoSessions.firstOrNull { it.matchId == matchId }
+
+fun MainUiState.vetoActionsOf(matchId: String): List<VetoActionEntity> =
+    snapshot.vetoActions.filter { it.matchId == matchId }.sortedBy { it.step }

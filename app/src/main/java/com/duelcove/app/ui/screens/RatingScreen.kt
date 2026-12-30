@@ -35,7 +35,6 @@ import androidx.navigation.NavHostController
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcChip
 import com.duelcove.app.ui.DcHeader
-import com.duelcove.app.ui.DemoBadge
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MonogramAvatar
 import com.duelcove.app.ui.PlayerRating
@@ -81,7 +80,7 @@ fun RatingScreen(state: MainUiState, nav: NavHostController) {
         item {
             DcHeader(
                 title = "Рейтинг",
-                subtitle = "Сезон 0.1 • локальные данные"
+                subtitle = "Локальный рейтинг команд и игроков"
             )
         }
         item {
@@ -266,18 +265,14 @@ fun RatingScreen(state: MainUiState, nav: NavHostController) {
 
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    DemoBadge("ТЕСТОВЫЕ ДАННЫЕ")
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Рейтинг демонстрационный и строится локально",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DcTextMute
-                    )
-                }
+                Text(
+                    text = "Рейтинг строится локально по реальным командам и составам этого устройства.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Очки игрока: 1000 + 40 за победу − 10 за поражение + 25 за турнир. Очки команды считаются по той же формуле без бонуса за турнир. Данные других игроков — тестовые, ваш профиль считается по реальным сохранённым матчам.",
+                    text = "Очки команды: 1000 + 40 за победу − 10 за поражение. Игроки в рейтинге — участники составов ваших команд; их очки равны очкам команды. Данные не синхронизируются между устройствами.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )

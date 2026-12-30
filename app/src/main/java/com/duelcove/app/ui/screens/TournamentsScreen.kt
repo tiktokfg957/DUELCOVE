@@ -38,6 +38,7 @@ import com.duelcove.app.domain.DateFormat
 import com.duelcove.app.domain.GameFormat
 import com.duelcove.app.domain.TournamentStatus
 import com.duelcove.app.domain.Validation
+import com.duelcove.app.domain.VetoFormat
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcChip
 import com.duelcove.app.ui.DcHeader
@@ -45,7 +46,6 @@ import com.duelcove.app.ui.DcPrimaryButton
 import com.duelcove.app.ui.DcProgress
 import com.duelcove.app.ui.DcSecondaryButton
 import com.duelcove.app.ui.DcTextField
-import com.duelcove.app.ui.DemoBadge
 import com.duelcove.app.ui.EmptyState
 import com.duelcove.app.ui.FormatBadge
 import com.duelcove.app.ui.LocalModeNote
@@ -54,6 +54,7 @@ import com.duelcove.app.ui.MainViewModel
 import com.duelcove.app.ui.StatusChip
 import com.duelcove.app.ui.participantsOf
 import com.duelcove.app.ui.theme.DcRed
+import com.duelcove.app.ui.theme.DcStroke
 import com.duelcove.app.ui.theme.DcSurface
 import com.duelcove.app.ui.theme.DcText
 import com.duelcove.app.ui.theme.DcTextDim
@@ -62,18 +63,16 @@ import com.duelcove.app.ui.theme.DcTextMute
 private val tournamentFilters = listOf(
     "ALL" to "Все",
     TournamentStatus.REG_OPEN.name to "Регистрация",
-    TournamentStatus.LIVE.name to "Идёт",
-    TournamentStatus.SOON.name to "Скоро",
-    TournamentStatus.REG_CLOSED.name to "Закрыта",
+    TournamentStatus.QUALIFICATION.name to "Квалификация",
+    TournamentStatus.MAIN.name to "Основной турнир",
     TournamentStatus.FINISHED.name to "Завершён"
 )
 
 private fun statusOrder(status: String): Int = when (status) {
-    TournamentStatus.LIVE.name -> 0
-    TournamentStatus.REG_OPEN.name -> 1
-    TournamentStatus.SOON.name -> 2
-    TournamentStatus.REG_CLOSED.name -> 3
-    else -> 4
+    TournamentStatus.QUALIFICATION.name -> 0
+    TournamentStatus.MAIN.name -> 1
+    TournamentStatus.REG_OPEN.name -> 2
+    else -> 3
 }
 
 @Composable
@@ -94,7 +93,7 @@ fun TournamentsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHost
         item {
             DcHeader(
                 title = "Турниры",
-                subtitle = "Сейчас в списке: ${state.snapshot.tournaments.size}",
+                subtitle = "Командные турниры Standoff 2 • 5 на 5",
                 actions = {
                     IconButton(onClick = { showCreate = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = "Создать турнир", tint = DcRed)
@@ -104,7 +103,7 @@ fun TournamentsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHost
         }
         item {
             LocalModeNote(
-                text = "Демо-режим: турниры, сетка и результаты работают локально на устройстве.",
+                text = "Локальный режим: турниры, сетки, veto карт и результаты хранятся только на этом устройстве.",
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }
@@ -120,7 +119,7 @@ fun TournamentsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHost
         }
         item {
             DcPrimaryButton(
-                text = "Создать свой турнир",
+                text = "Создать командный турнир",
                 icon = Icons.Rounded.Add,
                 onClick = { showCreate = true },
                 modifier = Modifier
@@ -133,7 +132,7 @@ fun TournamentsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHost
                 EmptyState(
                     icon = Icons.Rounded.EmojiEvents,
                     title = "Турниров нет",
-                    text = "Создайте свой турнир или выберите другой фильтр."
+                    text = "Создайте командный турнир 5 на 5 или выберите другой фильтр."
                 )
             }
         } else {
@@ -151,8 +150,8 @@ fun TournamentsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHost
     if (showCreate) {
         CreateTournamentDialog(
             onDismiss = { showCreate = false },
-            onCreate = { title, description, format, maxTeams, startAt ->
-                viewModel.createTournament(title, description, format, maxTeams, startAt)
+            onCreate = { title, description, maxTeams, qualifiers, format, startAt ->
+                viewModel.createTournament(title, description, maxTeams, qualifiers, format, startAt)
                 showCreate = false
             }
         )
@@ -168,6 +167,8 @@ private fun TournamentCard(
 ) {
     val status = TournamentStatus.parse(tournament.status)
     val format = GameFormat.parse(tournament.format)
+    val hasQualification = tournament.qualifierCount in 1 until tournament.maxTeams
+    val capacity = tournament.maxTeams * 2
     DcCard(modifier = modifier, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -199,18 +200,32 @@ private fun TournamentCard(
                 color = DcTextDim
             )
             Spacer(Modifier.weight(1f))
-            DemoBadge(if (tournament.isDemo) "ДЕМО" else "ЛОКАЛЬНЫЙ")
+            Text(
+                text = VetoFormat.parse(tournament.matchFormat).label,
+                style = MaterialTheme.typography.labelSmall,
+                color = DcTextMute
+            )
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (hasQualification) {
+                "Квалификация: проходят ${tournament.qualifierCount} • основной этап: ${tournament.maxTeams} команд"
+            } else {
+                "Основной турнир: ${tournament.maxTeams} команд • без квалификации"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = DcTextDim
+        )
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             DcProgress(
-                fraction = if (tournament.maxTeams == 0) 0f else participantCount.toFloat() / tournament.maxTeams,
+                fraction = if (capacity == 0) 0f else participantCount.toFloat() / capacity,
                 modifier = Modifier.weight(1f),
                 height = 6.dp
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "$participantCount / ${tournament.maxTeams}",
+                text = "Команд: $participantCount / $capacity",
                 style = MaterialTheme.typography.labelMedium,
                 color = DcTextDim
             )
@@ -221,12 +236,13 @@ private fun TournamentCard(
 @Composable
 private fun CreateTournamentDialog(
     onDismiss: () -> Unit,
-    onCreate: (String, String, GameFormat, Int, Long) -> Unit
+    onCreate: (String, String, Int, Int, VetoFormat, Long) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var format by remember { mutableStateOf(GameFormat.ONE_V_ONE) }
-    var maxTeams by remember { mutableStateOf(8) }
+    var mainTeams by remember { mutableStateOf(8) }
+    var qualifiers by remember { mutableStateOf(4) }
+    var matchFormat by remember { mutableStateOf(VetoFormat.BO1) }
     var days by remember { mutableStateOf(1) }
     var titleError by remember { mutableStateOf<String?>(null) }
     var descriptionError by remember { mutableStateOf<String?>(null) }
@@ -235,12 +251,12 @@ private fun CreateTournamentDialog(
         onDismissRequest = onDismiss,
         containerColor = DcSurface,
         title = {
-            Text("Новый турнир", style = MaterialTheme.typography.titleLarge, color = DcText)
+            Text("Новый турнир 5 на 5", style = MaterialTheme.typography.titleLarge, color = DcText)
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Турнир создаётся локально. Участие бесплатное, без взносов и денежных призов.",
+                    "Турнир создаётся локально. Участвуют только команды из 5 игроков. Бесплатно, без взносов и денежных призов.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )
@@ -271,23 +287,56 @@ private fun CreateTournamentDialog(
                 Text("Формат", style = MaterialTheme.typography.titleSmall, color = DcText)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GameFormat.entries.forEach { item ->
-                        DcChip(
-                            text = item.label,
-                            selected = format == item,
-                            onClick = { format = item }
-                        )
-                    }
+                    DcChip(text = "5 на 5 • команды", selected = true, onClick = {})
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("Участников в сетке", style = MaterialTheme.typography.titleSmall, color = DcText)
+                Text("Команд в основном этапе", style = MaterialTheme.typography.titleSmall, color = DcText)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(4, 8).forEach { item ->
                         DcChip(
                             text = item.toString(),
-                            selected = maxTeams == item,
-                            onClick = { maxTeams = item }
+                            selected = mainTeams == item,
+                            onClick = {
+                                mainTeams = item
+                                if (qualifiers > item) qualifiers = item
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Проходят из квалификации", style = MaterialTheme.typography.titleSmall, color = DcText)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val options = if (mainTeams == 4) listOf(2, 4) else listOf(2, 4, 8)
+                    options.forEach { item ->
+                        DcChip(
+                            text = if (item == mainTeams) "Все $item" else item.toString(),
+                            selected = qualifiers == item,
+                            onClick = { qualifiers = item }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                val wildcardSlots = mainTeams - qualifiers
+                Text(
+                    text = if (qualifiers >= mainTeams) {
+                        "Квалификация не проводится: все зарегистрированные команды сразу попадают в основной турнир."
+                    } else {
+                        "Мест организатора в основном этапе: $wildcardSlots. Такие команды можно допустить напрямую до старта квалификации."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextMute
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("Формат серии и veto карт", style = MaterialTheme.typography.titleSmall, color = DcText)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VetoFormat.entries.forEach { item ->
+                        DcChip(
+                            text = item.label,
+                            selected = matchFormat == item,
+                            onClick = { matchFormat = item }
                         )
                     }
                 }
@@ -311,7 +360,7 @@ private fun CreateTournamentDialog(
                     descriptionError = newDescriptionError
                     if (newTitleError == null && newDescriptionError == null) {
                         val startAt = System.currentTimeMillis() + days * 24L * 60L * 60L * 1000L
-                        onCreate(title, description, format, maxTeams, startAt)
+                        onCreate(title, description, mainTeams, qualifiers, matchFormat, startAt)
                     }
                 }
             )

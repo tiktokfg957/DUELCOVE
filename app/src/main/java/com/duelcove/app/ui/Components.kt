@@ -247,10 +247,9 @@ fun DcCard(
 @Composable
 fun StatusChip(status: TournamentStatus, modifier: Modifier = Modifier) {
     val (bg, fg) = when (status) {
-        TournamentStatus.SOON -> Color(0x265B93FF) to DcBlue
         TournamentStatus.REG_OPEN -> Color(0x2635D07F) to DcGreen
-        TournamentStatus.REG_CLOSED -> Color(0x26FFB224) to DcAmber
-        TournamentStatus.LIVE -> Color(0x26FF3142) to DcRed
+        TournamentStatus.QUALIFICATION -> Color(0x265B93FF) to DcBlue
+        TournamentStatus.MAIN -> Color(0x26FF3142) to DcRed
         TournamentStatus.FINISHED -> Color(0x2698A1B3) to DcTextDim
     }
     Box(
@@ -272,18 +271,6 @@ fun FormatBadge(format: GameFormat, modifier: Modifier = Modifier) {
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(format.label, style = MaterialTheme.typography.labelSmall, color = DcTextDim)
-    }
-}
-
-@Composable
-fun DemoBadge(text: String = "ДЕМО", modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .border(1.dp, DcStroke, RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = DcTextMute)
     }
 }
 

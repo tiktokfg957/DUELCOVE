@@ -53,6 +53,7 @@ import com.duelcove.app.ui.screens.TeamDetailScreen
 import com.duelcove.app.ui.screens.TeamsScreen
 import com.duelcove.app.ui.screens.TournamentDetailScreen
 import com.duelcove.app.ui.screens.TournamentsScreen
+import com.duelcove.app.ui.screens.VetoScreen
 import com.duelcove.app.ui.theme.DcBg
 import com.duelcove.app.ui.theme.DcRed
 import com.duelcove.app.ui.theme.DcSurface
@@ -185,6 +186,17 @@ private fun MainScaffold(state: MainUiState, viewModel: MainViewModel) {
             ) { entry ->
                 val id = entry.arguments?.getLong("id") ?: -1L
                 TeamDetailScreen(id, state, viewModel, nav)
+            }
+            composable(
+                route = "veto/{tid}/{mid}",
+                arguments = listOf(
+                    navArgument("tid") { type = NavType.LongType },
+                    navArgument("mid") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val tid = entry.arguments?.getLong("tid") ?: -1L
+                val mid = android.net.Uri.decode(entry.arguments?.getString("mid") ?: "")
+                VetoScreen(tid, mid, state, viewModel, nav)
             }
             composable("achievements") { AchievementsScreen(state, nav) }
             composable("notifications") { NotificationsScreen(state, viewModel, nav) }

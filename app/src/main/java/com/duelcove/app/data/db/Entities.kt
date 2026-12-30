@@ -14,7 +14,9 @@ data class TournamentEntity(
     val maxTeams: Int,
     val startAt: Long,
     val isDemo: Boolean,
-    val isCustom: Boolean
+    val isCustom: Boolean,
+    val qualifierCount: Int = 0,
+    val matchFormat: String = "BO1"
 )
 
 @Entity(tableName = "participants", indices = [Index("tournamentId")])
@@ -24,21 +26,28 @@ data class ParticipantEntity(
     val name: String,
     val tag: String = "",
     val roster: String = "",
-    val isUser: Boolean = false
+    val isUser: Boolean = false,
+    val teamId: Long = 0,
+    val emblem: Int = 0,
+    val status: String = "IN_QUALIFICATION",
+    val qualifiedVia: String = ""
 )
 
 @Entity(tableName = "bracket_matches", indices = [Index("tournamentId")])
 data class BracketMatchEntity(
     @PrimaryKey val matchId: String,
     val tournamentId: Long,
+    val stage: String,
     val round: Int,
     val slot: Int,
-    val teamA: String?,
-    val teamB: String?,
+    val teamAId: Long?,
+    val teamBId: Long?,
     val scoreA: Int,
     val scoreB: Int,
     val finished: Boolean,
-    val winner: String?
+    val winnerId: Long?,
+    val status: String,
+    val mapIds: String
 )
 
 @Entity(tableName = "teams")
@@ -93,4 +102,30 @@ data class NotificationEntity(
     val body: String,
     val createdAt: Long,
     val isRead: Boolean = false
+)
+
+/** Сессия veto карт для конкретного матча. */
+@Entity(tableName = "veto_sessions")
+data class VetoSessionEntity(
+    @PrimaryKey val matchId: String,
+    val tournamentId: Long,
+    val format: String,
+    val firstTeamId: Long,
+    val currentStep: Int,
+    val finished: Boolean,
+    val resultMaps: String,
+    val createdAt: Long,
+    val finishedAt: Long?
+)
+
+/** Действие команды в veto (бан или пик карты). */
+@Entity(tableName = "veto_actions", indices = [Index("matchId")])
+data class VetoActionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val matchId: String,
+    val step: Int,
+    val teamId: Long,
+    val action: String,
+    val mapId: String,
+    val createdAt: Long
 )

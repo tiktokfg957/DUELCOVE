@@ -193,7 +193,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
 
         item {
             Text(
-                text = "DUELCOVE 0.1.0 • тестовая сборка",
+                text = "DUELCOVE 0.1.0 • локальная командная сборка",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -345,13 +345,13 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 Text("Версия 0.1.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "DUELCOVE — платформа для сообщества Standoff 2: любительские турниры, команды, рейтинги, статистика и достижения. Участие бесплатное, без взносов и денежных призов.",
+                    text = "DUELCOVE — платформа для сообщества Standoff 2: командные турниры 5 на 5 с квалификацией, основным этапом, сетками, veto карт, рейтингами, статистикой и достижениями. Участие бесплатное, без взносов и денежных призов.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Тестовая версия работает локально: данные хранятся только на устройстве (Room и DataStore). Демонстрационные турниры, команды и рейтинги — тестовые данные, а не реальные онлайн-соревнования.",
+                    text = "Приложение работает локально: турниры, команды, сетки, veto и результаты хранятся только на этом устройстве (Room и DataStore) и не синхронизируются с другими устройствами. Это не онлайн-платформа и не подключение к Standoff 2.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )

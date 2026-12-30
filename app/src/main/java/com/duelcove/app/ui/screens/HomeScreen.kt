@@ -44,30 +44,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
-import com.duelcove.app.data.SeedData
 import com.duelcove.app.data.db.TournamentEntity
 import com.duelcove.app.data.db.UserMatchEntity
 import com.duelcove.app.domain.DateFormat
 import com.duelcove.app.domain.GameFormat
 import com.duelcove.app.domain.MatchOutcome
 import com.duelcove.app.domain.TournamentStatus
+import com.duelcove.app.domain.VetoFormat
 import com.duelcove.app.ui.BrandRow
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcPrimaryButton
 import com.duelcove.app.ui.DcProgress
-import com.duelcove.app.ui.DemoBadge
 import com.duelcove.app.ui.DuelcoveLogo
 import com.duelcove.app.ui.FormatBadge
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
-import com.duelcove.app.ui.MonogramAvatar
 import com.duelcove.app.ui.SectionHeader
 import com.duelcove.app.ui.StatusChip
+import com.duelcove.app.ui.TeamEmblem
 import com.duelcove.app.ui.achievementIcon
 import com.duelcove.app.ui.nearestTournament
 import com.duelcove.app.ui.openTab
 import com.duelcove.app.ui.participantsOf
 import com.duelcove.app.ui.theme.DcAmber
+import com.duelcove.app.ui.theme.DcGreen
 import com.duelcove.app.ui.theme.DcRed
 import com.duelcove.app.ui.theme.DcRedSoft
 import com.duelcove.app.ui.theme.DcStroke
@@ -77,11 +77,9 @@ import com.duelcove.app.ui.theme.DcSurfaceTop
 import com.duelcove.app.ui.theme.DcText
 import com.duelcove.app.ui.theme.DcTextDim
 import com.duelcove.app.ui.theme.DcTextMute
-import com.duelcove.app.ui.theme.DcGreen
 
 @Composable
 fun HomeScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostController) {
-    // Экран работает только на чтение состояния; viewModel оставлен для единой сигнатуры экранов.
     HomeContent(state, nav)
 }
 
@@ -128,7 +126,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
                         Text("Турниров пока нет", style = MaterialTheme.typography.titleMedium, color = DcText)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Создайте свой турнир в разделе «Турниры».",
+                            "Создайте командный турнир 5 на 5 в разделе «Турниры».",
                             style = MaterialTheme.typography.bodySmall,
                             color = DcTextMute
                         )
@@ -155,7 +153,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
 
         item {
             SectionHeader(
-                title = "Рейтинг игроков",
+                title = "Рейтинг команд",
                 actionText = "Весь рейтинг",
                 onAction = { nav.openTab("rating") }
             )
@@ -169,7 +167,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
 
         item {
             SectionHeader(
-                title = "Популярные турниры",
+                title = "Турниры",
                 actionText = "Все турниры",
                 onAction = { nav.openTab("tournaments") }
             )
@@ -189,14 +187,9 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
             )
         }
 
-        item { SectionHeader(title = "Новости сообщества") }
-        items(SeedData.news) { news ->
-            NewsCard(news = news, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-        }
-
         item {
             Text(
-                text = "DUELCOVE 0.1.0 • демо-данные и профиль хранятся на устройстве",
+                text = "DUELCOVE 0.1.0 • локальные данные хранятся на устройстве",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -292,13 +285,17 @@ private fun NearestTournamentCard(tournament: TournamentEntity, participantCount
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FormatBadge(GameFormat.parse(tournament.format))
+                FormatBadge(GameFormat.FIVE_V_FIVE)
                 Spacer(Modifier.width(8.dp))
-                DemoBadge(if (tournament.isDemo) "ДЕМО" else "ЛОКАЛЬНЫЙ")
+                Text(
+                    text = "Veto: ${VetoFormat.parse(tournament.matchFormat).label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Участников: $participantCount из ${tournament.maxTeams}",
+                text = "Команд: $participantCount из ${tournament.maxTeams * 2}",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextDim
             )
@@ -408,8 +405,16 @@ private fun AchievementsBlock(state: MainUiState, modifier: Modifier = Modifier,
 @Composable
 private fun RatingBlock(state: MainUiState, modifier: Modifier = Modifier, onClick: () -> Unit) {
     DcCard(modifier = modifier, onClick = onClick) {
-        val top = state.topPlayers.take(5)
-        top.forEachIndexed { index, player ->
+        val top = state.teamRatings.take(5)
+        if (top.isEmpty()) {
+            Text(
+                "Команд пока нет. Создайте команду, чтобы попасть в рейтинг.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DcTextMute
+            )
+            return@DcCard
+        }
+        top.forEachIndexed { index, item ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -422,24 +427,24 @@ private fun RatingBlock(state: MainUiState, modifier: Modifier = Modifier, onCli
                     color = if (index == 0) DcAmber else DcTextMute,
                     modifier = Modifier.width(24.dp)
                 )
-                MonogramAvatar(name = player.name, size = 34.dp, highlighted = player.isUser)
+                TeamEmblem(emblem = item.team.emblem, tag = item.team.tag, size = 34.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = if (player.isUser) "${player.name} (вы)" else player.name,
+                        text = item.team.name + if (item.isUser) " (вы)" else "",
                         style = MaterialTheme.typography.titleSmall,
-                        color = if (player.isUser) DcRed else DcText,
+                        color = if (item.isUser) DcRed else DcText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${player.tag} • ${player.wins} побед",
+                        text = "[${item.team.tag}] • ${item.team.wins} побед / ${item.team.matches} матчей",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextMute
                     )
                 }
                 Text(
-                    text = "${player.points}",
+                    text = "${item.points}",
                     style = MaterialTheme.typography.titleMedium,
                     color = DcText
                 )
@@ -453,15 +458,15 @@ private fun RatingBlock(state: MainUiState, modifier: Modifier = Modifier, onCli
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
-        DemoBadge("ТЕСТОВЫЕ ДАННЫЕ")
     }
 }
 
 @Composable
 private fun PopularTournaments(state: MainUiState, onOpen: (Long) -> Unit) {
     val list = state.snapshot.tournaments.filter {
-        it.status == TournamentStatus.LIVE.name || it.status == TournamentStatus.REG_OPEN.name
+        it.status == TournamentStatus.MAIN.name ||
+            it.status == TournamentStatus.QUALIFICATION.name ||
+            it.status == TournamentStatus.REG_OPEN.name
     }.sortedBy { it.startAt }.take(6)
     if (list.isEmpty()) {
         DcCard(modifier = Modifier.padding(horizontal = 20.dp)) {
@@ -481,7 +486,11 @@ private fun PopularTournaments(state: MainUiState, onOpen: (Long) -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusChip(TournamentStatus.parse(tournament.status))
                     Spacer(Modifier.weight(1f))
-                    DemoBadge(if (tournament.isDemo) "ДЕМО" else "ЛОКАЛЬНЫЙ")
+                    Text(
+                        text = VetoFormat.parse(tournament.matchFormat).label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DcTextMute
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -501,10 +510,10 @@ private fun PopularTournaments(state: MainUiState, onOpen: (Long) -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FormatBadge(GameFormat.parse(tournament.format))
+                    FormatBadge(GameFormat.FIVE_V_FIVE)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${state.participantsOf(tournament.id).size}/${tournament.maxTeams}",
+                        text = "Команд: ${state.participantsOf(tournament.id).size}",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextDim
                     )
@@ -522,116 +531,62 @@ private fun PopularTournaments(state: MainUiState, onOpen: (Long) -> Unit) {
 
 @Composable
 private fun RecentResults(myMatches: List<UserMatchEntity>, modifier: Modifier = Modifier) {
-    if (myMatches.isNotEmpty()) {
-        DcCard(modifier = modifier) {
-            myMatches.take(3).forEachIndexed { index, match ->
-                val win = match.result == MatchOutcome.WIN.name
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "${match.teamName} против ${match.opponent}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DcText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${match.tournamentTitle} • ${DateFormat.dateTime(match.playedAt)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DcTextMute,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "${match.scoreFor} : ${match.scoreAgainst}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = DcText
-                        )
-                        Text(
-                            text = if (win) "ПОБЕДА" else "ПОРАЖЕНИЕ",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (win) DcGreen else DcRed
-                        )
-                    }
-                }
-                if (index < myMatches.take(3).lastIndex) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(DcStroke)
-                    )
-                }
-            }
-        }
-        return
-    }
-
     DcCard(modifier = modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (myMatches.isEmpty()) {
             Text("Ваших матчей пока нет", style = MaterialTheme.typography.titleSmall, color = DcText)
-            Spacer(Modifier.weight(1f))
-            DemoBadge("ТЕСТОВЫЕ ДАННЫЕ")
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Зарегистрируйте команду на турнир и проведите матч, чтобы увидеть результаты и статистику.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DcTextMute
+            )
+            return@DcCard
         }
-        Spacer(Modifier.height(8.dp))
-        SeedData.demoResults.forEach { result ->
+        myMatches.take(3).forEachIndexed { index, match ->
+            val win = match.result == MatchOutcome.WIN.name
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 5.dp),
+                    .padding(vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "${result.teamA} — ${result.teamB}",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "${match.teamName} против ${match.opponent}",
+                        style = MaterialTheme.typography.titleSmall,
                         color = DcText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(result.tournament, style = MaterialTheme.typography.bodySmall, color = DcTextMute)
+                    Text(
+                        text = "${match.tournamentTitle} • ${DateFormat.dateTime(match.playedAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextMute,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = "${result.scoreA} : ${result.scoreB}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = DcTextDim
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${match.scoreFor} : ${match.scoreAgainst}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DcText
+                    )
+                    Text(
+                        text = if (win) "ПОБЕДА" else "ПОРАЖЕНИЕ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (win) DcGreen else DcRed
+                    )
+                }
+            }
+            if (index < myMatches.take(3).lastIndex) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(DcStroke)
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Зарегистрируйтесь на турнир и сыграйте матч, чтобы увидеть свою статистику.",
-            style = MaterialTheme.typography.bodySmall,
-            color = DcTextMute
-        )
-    }
-}
-
-@Composable
-private fun NewsCard(news: SeedData.NewsItem, modifier: Modifier = Modifier) {
-    DcCard(modifier = modifier, contentPadding = 14.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(DcRedSoft)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(news.tag, style = MaterialTheme.typography.labelSmall, color = DcRed)
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(news.date, style = MaterialTheme.typography.bodySmall, color = DcTextMute)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(news.title, style = MaterialTheme.typography.titleSmall, color = DcText)
-        Spacer(Modifier.height(4.dp))
-        Text(news.body, style = MaterialTheme.typography.bodySmall, color = DcTextDim)
     }
 }

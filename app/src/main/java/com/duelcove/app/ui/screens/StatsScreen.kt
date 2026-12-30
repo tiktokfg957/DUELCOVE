@@ -33,7 +33,6 @@ import com.duelcove.app.domain.MatchOutcome
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcHeader
 import com.duelcove.app.ui.DcProgress
-import com.duelcove.app.ui.DemoBadge
 import com.duelcove.app.ui.EmptyState
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.SectionHeader
@@ -162,7 +161,7 @@ fun StatsScreen(state: MainUiState, nav: NavHostController) {
                 EmptyState(
                     icon = Icons.Rounded.History,
                     title = "Матчей пока нет",
-                    text = "Зарегистрируйтесь на турнир, запустите его и сыграйте раунд в демо-режиме."
+                    text = "Зарегистрируйте команду на турнир, запустите его и проведите раунд."
                 )
             }
         } else {
@@ -225,10 +224,8 @@ fun StatsScreen(state: MainUiState, nav: NavHostController) {
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DemoBadge("ЛОКАЛЬНЫЕ ДАННЫЕ")
-                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Все показатели рассчитаны из матчей, сохранённых на устройстве.",
+                    text = "Локальные данные. Все показатели рассчитаны из матчей, сохранённых на устройстве.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )

@@ -18,11 +18,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,11 +40,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.duelcove.app.domain.StatsCalculator
+import com.duelcove.app.domain.Validation
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcHeader
 import com.duelcove.app.ui.DcPrimaryButton
 import com.duelcove.app.ui.DcSecondaryButton
-import com.duelcove.app.ui.DemoBadge
+import com.duelcove.app.ui.DcTextField
 import com.duelcove.app.ui.EmptyState
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
@@ -69,6 +79,7 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
         return
     }
 
+    var showAddMember by remember { mutableStateOf(false) }
     val members = state.membersOf(teamId).sortedWith(compareByDescending<com.duelcove.app.data.db.TeamMemberEntity> { it.isCaptain }.thenBy { it.id })
     val myMember = members.firstOrNull { it.isUser }
     val isMember = myMember != null
@@ -83,7 +94,7 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
         item {
             DcHeader(
                 title = "Команда",
-                subtitle = if (team.isDemo) "Демонстрационные данные" else "Ваша команда",
+                subtitle = "Команда DUELCOVE • формат 5 на 5",
                 onBack = { nav.popBackStack() }
             )
         }
@@ -142,7 +153,6 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                         }
                         Spacer(Modifier.width(8.dp))
                     }
-                    if (team.isDemo) DemoBadge("ДЕМО")
                 }
             }
         }
@@ -182,13 +192,21 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                     )
                 } else if (isCaptain) {
                     Text(
-                        text = "Вы капитан этой команды. Выберите её при регистрации на турнир в разделе «Турниры».",
+                        text = "Вы капитан этой команды. Добавьте 5 игроков в состав и зарегистрируйте команду на турнир в разделе «Турниры».",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextDim
                     )
+                    Spacer(Modifier.height(10.dp))
+                    DcPrimaryButton(
+                        text = if (members.size < 5) "Добавить игрока (${members.size}/5)" else "Состав укомплектован (5/5)",
+                        icon = Icons.Rounded.Add,
+                        onClick = { showAddMember = true },
+                        enabled = members.size < 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 } else {
                     Text(
-                        text = "Вступите в команду, чтобы играть за неё на турнирах 2 на 2 и 5 на 5.",
+                        text = "Вступите в команду, чтобы играть за неё на турнирах 5 на 5.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextDim
                     )
@@ -197,13 +215,14 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                         text = "Вступить в команду",
                         icon = Icons.Rounded.Add,
                         onClick = { viewModel.joinTeam(team.id) },
+                        enabled = members.size < 5,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                if (isMember && members.size < 5) {
+                if (members.size < 5) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Сейчас в составе ${members.size} из 5 игроков. Для формата 5 на 5 в команде должно быть 5 участников; локальный демо-режим использует доступный состав.",
+                        text = "Сейчас в составе ${members.size} из 5 игроков. Для участия в турнирах 5 на 5 нужно 5 игроков.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextMute
                     )
@@ -269,6 +288,16 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                                 color = if (member.isCaptain) DcAmber else DcTextMute,
                                 fontWeight = FontWeight.SemiBold
                             )
+                            if (isCaptain && !member.isCaptain) {
+                                IconButton(onClick = { viewModel.removeTeamMember(member.id) }) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Удалить из команды",
+                                        tint = DcTextMute,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                         if (index < members.lastIndex) {
                             Box(
@@ -284,4 +313,72 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
             }
         }
     }
+
+    if (showAddMember) {
+        AddMemberDialog(
+            onDismiss = { showAddMember = false },
+            onAdd = { name, playerId ->
+                viewModel.addTeamMember(team.id, name, playerId)
+                showAddMember = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AddMemberDialog(
+    onDismiss: () -> Unit,
+    onAdd: (String, String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var playerId by remember { mutableStateOf("") }
+    var nameError by remember { mutableStateOf<String?>(null) }
+    var idError by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = com.duelcove.app.ui.theme.DcSurface,
+        title = { Text("Добавить игрока в состав", style = MaterialTheme.typography.titleLarge, color = DcText) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Игрок добавляется локально на этом устройстве. ID игрока Standoff 2 указывается вручную.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextMute
+                )
+                Spacer(Modifier.height(12.dp))
+                DcTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        if (nameError != null) nameError = Validation.nicknameError(it)
+                    },
+                    label = "Игровой никнейм",
+                    error = nameError
+                )
+                Spacer(Modifier.height(10.dp))
+                DcTextField(
+                    value = playerId,
+                    onValueChange = {
+                        playerId = it
+                        if (idError != null) idError = Validation.playerIdError(it)
+                    },
+                    label = "ID игрока Standoff 2",
+                    error = idError
+                )
+            }
+        },
+        confirmButton = {
+            DcPrimaryButton(
+                text = "Добавить",
+                onClick = {
+                    val nErr = Validation.nicknameError(name)
+                    val iErr = Validation.playerIdError(playerId)
+                    nameError = nErr
+                    idError = iErr
+                    if (nErr == null && iErr == null) onAdd(name, playerId)
+                }
+            )
+        },
+        dismissButton = { DcSecondaryButton(text = "Отмена", onClick = onDismiss) }
+    )
 }

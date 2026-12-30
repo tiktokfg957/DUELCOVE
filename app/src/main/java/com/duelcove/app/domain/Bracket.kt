@@ -5,29 +5,34 @@ import java.util.Random
 /** Матч турнирной сетки (модель без привязки к базе данных). */
 data class BracketMatch(
     val id: String,
+    val stage: String = TournamentStage.MAIN.name,
     val round: Int,
     val slot: Int,
-    val teamA: String? = null,
-    val teamB: String? = null,
+    val teamAId: Long? = null,
+    val teamBId: Long? = null,
     val scoreA: Int = 0,
     val scoreB: Int = 0,
     val finished: Boolean = false,
-    val winner: String? = null
+    val winnerId: Long? = null,
+    val status: String = MatchStatus.PENDING.name,
+    val mapIds: String = ""
 )
 
 data class BracketRoundResult(
     val matches: List<BracketMatch>,
     val completed: List<BracketMatch>,
-    val champion: String?,
+    val championId: Long?,
     val finished: Boolean
 )
 
 /**
- * Одно eliminación (single elimination) на 2, 4 или 8 участников.
+ * Одно eliminación (single elimination) для команд.
  * Движок чистый: не зависит от Android и базы данных, поэтому его легко тестировать.
+ * Одна и та же сетка используется и для квалификации, и для основного турнира.
  */
 object BracketEngine {
-    fun matchId(tournamentId: Long, round: Int, slot: Int): String = "$tournamentId:$round:$slot"
+    fun matchId(tournamentId: Long, stage: String, round: Int, slot: Int): String =
+        "$tournamentId:$stage:$round:$slot"
 
     fun bracketSize(participants: Int): Int {
         var size = 2
@@ -63,44 +68,78 @@ object BracketEngine {
         return order
     }
 
-    /** Создаёт полную сетку. Участники расставляются по посеву, пустые слоты дают проход без игры. */
-    fun generate(tournamentId: Long, seeds: List<String>): List<BracketMatch> {
-        require(seeds.size >= 2) { "Для сетки нужно минимум 2 участника" }
+    /**
+     * Раунд, после которого в квалификации остаётся ровно [qualifiers] команд.
+     * Возвращает null, если квалификация не требуется или число проходящих не степень двойки.
+     */
+    fun qualifierFinalRound(bracketSize: Int, qualifiers: Int): Int? {
+        if (qualifiers <= 0 || qualifiers >= bracketSize) return null
+        if (qualifiers and (qualifiers - 1) != 0) return null
+        var remaining = bracketSize
+        var round = 0
+        while (remaining > qualifiers) {
+            remaining /= 2
+            round++
+        }
+        return round
+    }
+
+    /** Создаёт полную сетку. Команды расставляются по посеву, пустые слоты дают проход без игры. */
+    fun generate(
+        tournamentId: Long,
+        seeds: List<Long>,
+        stage: String = TournamentStage.MAIN.name
+    ): List<BracketMatch> {
+        require(seeds.size >= 2) { "Для сетки нужно минимум 2 команды" }
+        require(seeds.distinct().size == seeds.size) { "Команды в сетке не должны повторяться" }
         val size = bracketSize(seeds.size)
         val rounds = roundCount(size)
         val order = seedingOrder(size)
-        val slots: List<String?> = order.map { seedNumber -> seeds.getOrNull(seedNumber - 1) }
+        val slots: List<Long?> = order.map { seedNumber -> seeds.getOrNull(seedNumber - 1) }
         val list = mutableListOf<BracketMatch>()
         for (i in 0 until size / 2) {
             list += BracketMatch(
-                id = matchId(tournamentId, 1, i),
+                id = matchId(tournamentId, stage, 1, i),
+                stage = stage,
                 round = 1,
                 slot = i,
-                teamA = slots[i * 2],
-                teamB = slots[i * 2 + 1]
+                teamAId = slots[i * 2],
+                teamBId = slots[i * 2 + 1]
             )
         }
         for (r in 2..rounds) {
             for (i in 0 until (size shr r)) {
-                list += BracketMatch(id = matchId(tournamentId, r, i), round = r, slot = i)
+                list += BracketMatch(
+                    id = matchId(tournamentId, stage, r, i),
+                    stage = stage,
+                    round = r,
+                    slot = i
+                )
             }
         }
-        return settle(tournamentId, list)
+        return settle(tournamentId, stage, list)
     }
 
     /**
      * Проводит следующий раунд: доигрывает все матчи самого раннего раунда,
      * где есть готовые пары, и передаёт победителей дальше.
+     * [seriesFormat] — формат серии (BO1/BO3/BO5), от него зависит счёт.
      */
-    fun playNextRound(tournamentId: Long, matches: List<BracketMatch>, rng: Random): BracketRoundResult {
+    fun playNextRound(
+        tournamentId: Long,
+        matches: List<BracketMatch>,
+        rng: Random,
+        stage: String = TournamentStage.MAIN.name,
+        seriesFormat: VetoFormat = VetoFormat.BO1
+    ): BracketRoundResult {
         val rounds = matches.maxOfOrNull { it.round } ?: 0
         if (rounds == 0) return BracketRoundResult(matches, emptyList(), null, false)
 
         val byId = matches.associateBy { it.id }.toMutableMap()
-        settleMap(tournamentId, rounds, byId)
+        settleMap(tournamentId, stage, rounds, byId)
 
         val pending = byId.values
-            .filter { !it.finished && it.teamA != null && it.teamB != null }
+            .filter { !it.finished && it.teamAId != null && it.teamBId != null }
             .sortedWith(compareBy({ it.round }, { it.slot }))
         val completed = mutableListOf<BracketMatch>()
 
@@ -108,61 +147,116 @@ object BracketEngine {
             val round = pending.first().round
             for (m in pending.filter { it.round == round }) {
                 val aWins = rng.nextBoolean()
-                val high = 13
-                val low = rng.nextInt(12)
+                val (winnerScore, loserScore) = seriesScore(seriesFormat, rng)
                 val done = m.copy(
-                    scoreA = if (aWins) high else low,
-                    scoreB = if (aWins) low else high,
+                    scoreA = if (aWins) winnerScore else loserScore,
+                    scoreB = if (aWins) loserScore else winnerScore,
                     finished = true,
-                    winner = if (aWins) m.teamA else m.teamB
+                    winnerId = if (aWins) m.teamAId else m.teamBId,
+                    status = MatchStatus.FINISHED.name
                 )
                 byId[done.id] = done
                 completed += done
             }
-            settleMap(tournamentId, rounds, byId)
+            settleMap(tournamentId, stage, rounds, byId)
         }
 
-        val champion = byId[matchId(tournamentId, rounds, 0)]?.winner
+        val champion = byId[matchId(tournamentId, stage, rounds, 0)]?.winnerId
         val sorted = byId.values.sortedWith(compareBy({ it.round }, { it.slot }))
         val finished = champion != null && sorted.all { it.finished }
         return BracketRoundResult(sorted, completed, champion, finished)
     }
 
-    private fun settle(tournamentId: Long, list: List<BracketMatch>): List<BracketMatch> {
+    /** Победители указанного раунда (для определения прошедших квалификацию). */
+    fun winnersOfRound(matches: List<BracketMatch>, round: Int): List<Long> =
+        matches.filter { it.round == round && it.finished }
+            .sortedBy { it.slot }
+            .mapNotNull { it.winnerId }
+
+    private fun seriesScore(format: VetoFormat, rng: Random): Pair<Int, Int> = when (format) {
+        VetoFormat.BO1 -> 13 to rng.nextInt(12)
+        VetoFormat.BO3 -> 2 to rng.nextInt(2)
+        VetoFormat.BO5 -> 3 to rng.nextInt(3)
+    }
+
+    private fun settle(
+        tournamentId: Long,
+        stage: String,
+        list: List<BracketMatch>
+    ): List<BracketMatch> {
         if (list.isEmpty()) return list
         val rounds = list.maxOf { it.round }
         val byId = list.associateBy { it.id }.toMutableMap()
-        settleMap(tournamentId, rounds, byId)
+        settleMap(tournamentId, stage, rounds, byId)
         return byId.values.sortedWith(compareBy({ it.round }, { it.slot }))
     }
 
-    private fun settleMap(tournamentId: Long, rounds: Int, byId: MutableMap<String, BracketMatch>) {
+    private fun settleMap(
+        tournamentId: Long,
+        stage: String,
+        rounds: Int,
+        byId: MutableMap<String, BracketMatch>
+    ) {
         var guard = 0
-        while (guard++ < 16) {
+        while (guard++ < 32) {
             var changed = false
 
             // Проход без игры в первом раунде, если соперник отсутствует.
             for (m in byId.values.toList()) {
                 if (m.round != 1 || m.finished) continue
-                val a = m.teamA
-                val b = m.teamB
+                val a = m.teamAId
+                val b = m.teamBId
                 if (a != null && b == null) {
-                    byId[m.id] = m.copy(finished = true, winner = a, scoreA = 2, scoreB = 0)
+                    byId[m.id] = m.copy(
+                        finished = true,
+                        winnerId = a,
+                        scoreA = 13,
+                        scoreB = 0,
+                        status = MatchStatus.FINISHED.name
+                    )
                     changed = true
                 } else if (a == null && b != null) {
-                    byId[m.id] = m.copy(finished = true, winner = b, scoreA = 0, scoreB = 2)
+                    byId[m.id] = m.copy(
+                        finished = true,
+                        winnerId = b,
+                        scoreA = 0,
+                        scoreB = 13,
+                        status = MatchStatus.FINISHED.name
+                    )
                     changed = true
                 }
             }
 
             // Передача победителей в следующий раунд.
             for (m in byId.values.toList()) {
-                if (!m.finished || m.winner == null || m.round >= rounds) continue
-                val nextId = matchId(tournamentId, m.round + 1, m.slot / 2)
+                if (!m.finished || m.winnerId == null || m.round >= rounds) continue
+                val nextId = matchId(tournamentId, stage, m.round + 1, m.slot / 2)
                 val next = byId[nextId] ?: continue
-                val updated = if (m.slot % 2 == 0) next.copy(teamA = m.winner) else next.copy(teamB = m.winner)
-                if (updated != next) {
-                    byId[nextId] = updated
+                val updated = if (m.slot % 2 == 0) {
+                    next.copy(teamAId = m.winnerId)
+                } else {
+                    next.copy(teamBId = m.winnerId)
+                }
+                val withStatus = if (
+                    !updated.finished && updated.teamAId != null && updated.teamBId != null
+                ) {
+                    updated.copy(status = MatchStatus.LIVE.name)
+                } else {
+                    updated
+                }
+                if (withStatus != next) {
+                    byId[nextId] = withStatus
+                    changed = true
+                }
+            }
+            // Матчи с двумя командами и без результата считаются идущими.
+            for (m in byId.values.toList()) {
+                if (!m.finished && m.teamAId != null && m.teamBId != null && m.status != MatchStatus.LIVE.name) {
+                    byId[m.id] = m.copy(status = MatchStatus.LIVE.name)
+                    changed = true
+                }
+                if (!m.finished && (m.teamAId == null || m.teamBId == null) && m.status != MatchStatus.PENDING.name) {
+                    byId[m.id] = m.copy(status = MatchStatus.PENDING.name)
                     changed = true
                 }
             }
