@@ -1,0 +1,28 @@
+name: import-source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and extract source
+        run: |
+          curl -fsSL "https://tmpfiles.org/dl/wAevwr2r0GRD/duelcove-0.2.0-source.tgz" -o /tmp/src.tgz
+          tar xzf /tmp/src.tgz -C .
+          rm -f .github/workflows/import-source.yml
+      - name: Push to main
+        run: |
+          git config user.name "DUELCOVE Bot"
+          git config user.email "duelcove@users.noreply.github.com"
+          git add -A
+          git commit -m "DUELCOVE 0.2.0: online tournament platform, match rooms, admin panel, Supabase backend" || true
+          git push origin HEAD:main
