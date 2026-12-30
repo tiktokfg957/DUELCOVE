@@ -17,8 +17,8 @@ jobs:
       - name: Download and extract source
         run: |
           curl -fsSL "https://envs.sh/etJitZDx.tgz" -o /tmp/src.tgz
-          file /tmp/src.tgz
           tar xzf /tmp/src.tgz -C .
+          git checkout HEAD -- .github/workflows/android.yml
           rm -f .github/workflows/import-source.yml
       - name: Push to main
         run: |
