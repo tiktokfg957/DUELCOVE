@@ -80,4 +80,49 @@ object Validation {
 
     fun tournamentDescriptionError(raw: String): String? =
         if (raw.trim().length > 240) "Описание слишком длинное: максимум 240 символов" else null
+
+    const val PASSWORD_MIN = 8
+    private val emailRegex = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+
+    fun emailError(raw: String): String? {
+        val v = raw.trim()
+        return when {
+            v.isEmpty() -> "Введите адрес электронной почты"
+            v.length > 254 || !emailRegex.matches(v) -> "Введите корректный адрес электронной почты"
+            else -> null
+        }
+    }
+
+    /** Проверка надёжности пароля: минимум 8 символов, буква и цифра. */
+    fun passwordError(raw: String): String? {
+        return when {
+            raw.isEmpty() -> "Введите пароль"
+            raw.length < PASSWORD_MIN -> "Пароль слишком короткий: минимум $PASSWORD_MIN символов"
+            raw.length > 72 -> "Пароль слишком длинный: максимум 72 символа"
+            raw.none { it.isLetter() } -> "Пароль должен содержать хотя бы одну букву"
+            raw.none { it.isDigit() } -> "Пароль должен содержать хотя бы одну цифру"
+            else -> null
+        }
+    }
+
+    fun adminNameError(raw: String): String? {
+        val v = raw.trim()
+        return when {
+            v.isEmpty() -> "Введите имя администратора"
+            v.length < 3 -> "Имя администратора слишком короткое: минимум 3 символа"
+            v.length > 32 -> "Имя администратора слишком длинное: максимум 32 символа"
+            else -> null
+        }
+    }
+
+    /** Маска адреса для экрана подтверждения: p***@example.com. */
+    fun maskEmail(raw: String): String {
+        val email = raw.trim()
+        val at = email.indexOf('@')
+        if (at <= 0) return "***"
+        val name = email.substring(0, at)
+        val domain = email.substring(at)
+        val visible = name.take(1)
+        return if (domain.length <= 1) "$visible***" else "$visible***$domain"
+    }
 }

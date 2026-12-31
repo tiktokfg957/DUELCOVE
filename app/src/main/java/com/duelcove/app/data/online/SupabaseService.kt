@@ -29,14 +29,23 @@ data class SupabaseConfig(
 
 data class OnlineSession(
     val accessToken: String,
-    val userId: String
+    val refreshToken: String = "",
+    val userId: String,
+    val expiresAt: Long = 0,
+    val isAdminSession: Boolean = false,
+    val adminName: String = ""
 )
 
 class OnlineException(message: String) : Exception(message)
 
+data class SignUpOutcome(
+    val needsOtp: Boolean,
+    val session: OnlineSession?
+)
+
 /**
- * HTTP-клиент Supabase: анонимная авторизация, PostgREST (таблицы и RPC) и Storage.
- * Приложение не содержит серверных секретов: используется только публичный anon-ключ.
+ * HTTP-клиент Supabase: Supabase Auth (email + пароль + OTP), PostgREST (RPC),
+ * Edge Function dc-auth и Storage. В приложении используется только публичный anon-ключ.
  * Все изменения данных выполняются серверными RPC-функциями с проверкой прав (см. supabase/schema.sql).
  */
 class SupabaseService(private val config: SupabaseConfig) {
@@ -51,36 +60,192 @@ class SupabaseService(private val config: SupabaseConfig) {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val jpegType = "image/jpeg".toMediaType()
 
-    private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun executeRaw(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw OnlineException("Сервер вернул ошибку ${response.code}: ${body.take(300)}")
-            }
-            body
+            response.code to response.body?.string().orEmpty()
         }
     }
 
-    suspend fun signInAnonymously(): OnlineSession {
+    private fun errorText(code: Int, body: String): String {
+        val json = runCatching { JSONObject(body) }.getOrNull()
+        val raw = json?.optString("error_description").orEmpty()
+            .ifBlank { json?.optString("msg").orEmpty() }
+            .ifBlank { json?.optString("message").orEmpty() }
+            .ifBlank { json?.optString("error").orEmpty() }
+        val lower = raw.lowercase()
+        return when {
+            raw.any { it.code in 0x0400..0x04FF } -> raw
+            code == 429 || lower.contains("rate limit") || lower.contains("too many") || lower.contains("security purposes") ->
+                "Слишком много запросов. Повторите через минуту."
+            lower.contains("invalid login credentials") -> "Неверный игровой ник или пароль"
+            lower.contains("email not confirmed") -> "Электронная почта не подтверждена. Введите код из письма."
+            lower.contains("already registered") || lower.contains("already been registered") ->
+                "Эта электронная почта уже зарегистрирована. Войдите или восстановите пароль."
+            lower.contains("password should be") || lower.contains("password is too") ->
+                "Пароль слишком простой: минимум 8 символов, буквы и цифры"
+            lower.contains("expired") -> "Код подтверждения просрочен. Запросите новый код."
+            lower.contains("invalid") && (lower.contains("token") || lower.contains("otp") || lower.contains("code")) ->
+                "Неверный код подтверждения"
+            lower.contains("unable to validate email") || lower.contains("invalid email") -> "Некорректный адрес электронной почты"
+            code == 401 -> "Сессия истекла. Войдите снова."
+            code == 403 -> "Доступ запрещён"
+            code == 404 -> "Сервер не настроен или функция недоступна"
+            else -> "Ошибка сервера (код $code)"
+        }
+    }
+
+    private suspend fun execute(request: Request): String {
+        val (code, body) = executeRaw(request)
+        if (code !in 200..299) throw OnlineException(errorText(code, body))
+        return body
+    }
+
+    // ------------------------------------------------------------ Supabase Auth
+
+    suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        nickname: String,
+        playerId: String
+    ): SignUpOutcome {
+        val payload = JSONObject()
+            .put("email", email)
+            .put("password", password)
+            .put("data", JSONObject().put("nickname", nickname).put("player_id", playerId))
         val request = Request.Builder()
             .url("${config.baseUrl}/auth/v1/signup")
             .header("apikey", config.anonKey)
             .header("Authorization", "Bearer ${config.anonKey}")
-            .post("{}".toRequestBody(jsonType))
+            .post(payload.toString().toRequestBody(jsonType))
             .build()
-        val body = execute(request)
-        val json = runCatching { JSONObject(body) }.getOrElse { throw OnlineException("Некорректный ответ авторизации") }
-        val token = json.optString("access_token").ifBlank {
-            json.optString("session").takeIf { it.startsWith("{") }
-                ?.let { runCatching { JSONObject(it).optString("access_token") }.getOrDefault("") }
-                .orEmpty()
-        }
-        val userId = json.optJSONObject("user")?.optString("id").orEmpty()
-        if (token.isBlank() || userId.isBlank()) {
-            throw OnlineException("Анонимный вход не включён в проекте Supabase или не задан anon-ключ")
-        }
-        return OnlineSession(token, userId)
+        val (code, body) = executeRaw(request)
+        if (code !in 200..299) throw OnlineException(errorText(code, body))
+        val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
+        val session = parseSession(json.optJSONObject("session")) ?: parseSession(json)
+        return SignUpOutcome(needsOtp = session == null, session = session)
     }
+
+    /** Проверка кода подтверждения Supabase OTP. type: signup | recovery | email. */
+    suspend fun verifyOtp(type: String, email: String, token: String): OnlineSession {
+        val payload = JSONObject()
+            .put("type", type)
+            .put("email", email)
+            .put("token", token.trim())
+        val request = Request.Builder()
+            .url("${config.baseUrl}/auth/v1/verify")
+            .header("apikey", config.anonKey)
+            .header("Authorization", "Bearer ${config.anonKey}")
+            .post(payload.toString().toRequestBody(jsonType))
+            .build()
+        val (code, body) = executeRaw(request)
+        if (code !in 200..299) {
+            val text = errorText(code, body)
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            val raw = (json?.optString("error_description").orEmpty() + " " + json?.optString("msg").orEmpty() +
+                " " + json?.optString("error_code").orEmpty()).lowercase()
+            throw OnlineException(
+                when {
+                    raw.contains("used") -> "Код уже использован. Запросите новый код."
+                    else -> text
+                }
+            )
+        }
+        val json = runCatching { JSONObject(body) }.getOrElse { throw OnlineException("Некорректный ответ сервера") }
+        return parseSession(json) ?: throw OnlineException("Не удалось подтвердить код. Запросите новый.")
+    }
+
+    suspend fun resendOtp(type: String, email: String) {
+        val payload = JSONObject().put("type", type).put("email", email)
+        val request = Request.Builder()
+            .url("${config.baseUrl}/auth/v1/resend")
+            .header("apikey", config.anonKey)
+            .header("Authorization", "Bearer ${config.anonKey}")
+            .post(payload.toString().toRequestBody(jsonType))
+            .build()
+        val (code, body) = executeRaw(request)
+        if (code !in 200..299) throw OnlineException(errorText(code, body))
+    }
+
+    suspend fun refreshSession(refreshToken: String): OnlineSession {
+        val payload = JSONObject().put("refresh_token", refreshToken)
+        val request = Request.Builder()
+            .url("${config.baseUrl}/auth/v1/token?grant_type=refresh_token")
+            .header("apikey", config.anonKey)
+            .header("Authorization", "Bearer ${config.anonKey}")
+            .post(payload.toString().toRequestBody(jsonType))
+            .build()
+        val (code, body) = executeRaw(request)
+        if (code !in 200..299) throw OnlineException("Сессия истекла. Войдите снова.")
+        val json = runCatching { JSONObject(body) }.getOrElse { throw OnlineException("Сессия истекла. Войдите снова.") }
+        return parseSession(json) ?: throw OnlineException("Сессия истекла. Войдите снова.")
+    }
+
+    suspend fun updatePassword(accessToken: String, newPassword: String) {
+        val payload = JSONObject().put("password", newPassword)
+        val request = Request.Builder()
+            .url("${config.baseUrl}/auth/v1/user")
+            .header("apikey", config.anonKey)
+            .header("Authorization", "Bearer $accessToken")
+            .put(payload.toString().toRequestBody(jsonType))
+            .build()
+        val (code, body) = executeRaw(request)
+        if (code !in 200..299) throw OnlineException(errorText(code, body))
+    }
+
+    suspend fun signOut(accessToken: String) {
+        runCatching {
+            val request = Request.Builder()
+                .url("${config.baseUrl}/auth/v1/logout")
+                .header("apikey", config.anonKey)
+                .header("Authorization", "Bearer $accessToken")
+                .post("{}".toRequestBody(jsonType))
+                .build()
+            executeRaw(request)
+        }
+    }
+
+    /** Вызов Edge Function dc-auth. Возвращает JSON-ответ или бросает OnlineException с русским текстом. */
+    suspend fun invokeAuth(action: String, params: JSONObject = JSONObject(), userToken: String? = null): JSONObject {
+        val payload = JSONObject(params.toString()).put("action", action)
+        val token = userToken?.takeIf { it.isNotBlank() } ?: config.anonKey
+        val request = Request.Builder()
+            .url("${config.baseUrl}/functions/v1/dc-auth")
+            .header("apikey", config.anonKey)
+            .header("Authorization", "Bearer $token")
+            .post(payload.toString().toRequestBody(jsonType))
+            .build()
+        val (code, body) = executeRaw(request)
+        val json = runCatching { JSONObject(body) }.getOrNull()
+            ?: throw OnlineException(if (code == 404) "Сервер авторизации не развёрнут" else "Ошибка сервера авторизации")
+        if (code !in 200..299 || json.has("error")) {
+            val message = json.optString("error").ifBlank { errorText(code, body) }
+            throw OnlineException(message)
+        }
+        return json
+    }
+
+    fun parseAuthSession(json: JSONObject, isAdmin: Boolean = false, adminName: String = ""): OnlineSession {
+        val sessionObj = json.optJSONObject("session") ?: json
+        val parsed = parseSession(sessionObj) ?: throw OnlineException("Сервер не вернул сессию")
+        return parsed.copy(isAdminSession = isAdmin, adminName = adminName)
+    }
+
+    private fun parseSession(json: JSONObject?): OnlineSession? {
+        if (json == null) return null
+        val token = json.optString("access_token")
+        val userId = json.optJSONObject("user")?.optString("id").orEmpty().ifBlank { json.optString("user_id") }
+        if (token.isBlank() || userId.isBlank()) return null
+        val expiresAt = json.optLong("expires_at") * 1000L
+            .let { if (it > 0) it else System.currentTimeMillis() + json.optLong("expires_in", 3600L) * 1000L }
+        return OnlineSession(
+            accessToken = token,
+            refreshToken = json.optString("refresh_token"),
+            userId = userId,
+            expiresAt = expiresAt
+        )
+    }
+
+    // ------------------------------------------------------------ PostgREST / Storage
 
     /** Вызов RPC-функции. Возвращает тело ответа как строку (JSON). */
     suspend fun rpc(name: String, params: JSONObject, token: String): String {
@@ -93,6 +258,10 @@ class SupabaseService(private val config: SupabaseConfig) {
             .build()
         return execute(request)
     }
+
+    /** Публичный вызов RPC без входа (например, проверка уникальности ника и игрового ID). */
+    suspend fun rpcPublic(name: String, params: JSONObject): String =
+        rpc(name, params, config.anonKey)
 
     suspend fun selectAll(table: String, token: String): JSONArray {
         val request = Request.Builder()

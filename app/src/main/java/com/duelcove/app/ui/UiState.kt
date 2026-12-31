@@ -52,9 +52,20 @@ data class MainUiState(
     val unreadNotifications: Int = 0
 ) {
     val profile: UserProfile? get() = snapshot.profile
-    val isAdmin: Boolean get() = snapshot.profile?.isAdmin == true
     val onlineConfigured: Boolean get() = snapshot.online.configured
     val onlineConnected: Boolean get() = snapshot.online.configured && snapshot.online.connected
+    /** В онлайн-режиме права администратора подтверждает только сервер (dc_snapshot.is_admin). */
+    val isAdmin: Boolean get() = if (onlineConfigured) snapshot.serverIsAdmin else snapshot.profile?.isAdmin == true
+    val adminName: String get() = snapshot.adminName
+    val adminUsers: List<com.duelcove.app.data.AdminUserInfo> get() = snapshot.adminUsers
+    val adminLog: List<com.duelcove.app.data.AdminLogEntry> get() = snapshot.adminLog
+    val authReady: Boolean get() = snapshot.authReady
+    val loggedIn: Boolean get() = if (onlineConfigured) snapshot.loggedIn else snapshot.profile != null
+    val adminSessionActive: Boolean get() = snapshot.adminSessionActive
+    val authScreen: com.duelcove.app.data.AuthScreen get() = snapshot.authScreen
+    val authMessage: String? get() = snapshot.authMessage
+    val authBusy: Boolean get() = snapshot.authBusy
+    val message: String? get() = snapshot.message
 }
 
 /** Преобразует сохранённые данные в состояние интерфейса. Чистая функция. */

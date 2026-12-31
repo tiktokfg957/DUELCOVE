@@ -342,31 +342,29 @@ fun TournamentSettingsDialog(
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (!isEdit) {
-                    DcTextField(
-                        value = eventTitle,
-                        onValueChange = {
-                            eventTitle = it
-                            if (titleError != null) titleError = Validation.tournamentTitleError(it)
-                        },
-                        label = "Название",
-                        placeholder = "Например, Кубок двора",
-                        error = titleError
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    DcTextField(
-                        value = description,
-                        onValueChange = {
-                            description = it
-                            if (descriptionError != null) descriptionError = Validation.tournamentDescriptionError(it)
-                        },
-                        label = "Описание (необязательно)",
-                        singleLine = false,
-                        minLines = 2,
-                        error = descriptionError
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
+                DcTextField(
+                    value = eventTitle,
+                    onValueChange = {
+                        eventTitle = it
+                        if (titleError != null) titleError = Validation.tournamentTitleError(it)
+                    },
+                    label = "Название",
+                    placeholder = "Например, Кубок двора",
+                    error = titleError
+                )
+                Spacer(Modifier.height(10.dp))
+                DcTextField(
+                    value = description,
+                    onValueChange = {
+                        description = it
+                        if (descriptionError != null) descriptionError = Validation.tournamentDescriptionError(it)
+                    },
+                    label = "Описание (необязательно)",
+                    singleLine = false,
+                    minLines = 2,
+                    error = descriptionError
+                )
+                Spacer(Modifier.height(12.dp))
                 Text("Формат команд", style = MaterialTheme.typography.titleSmall, color = DcText)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -517,8 +515,8 @@ fun TournamentSettingsDialog(
             DcPrimaryButton(
                 text = confirmLabel,
                 onClick = {
-                    val newTitleError = if (isEdit) null else Validation.tournamentTitleError(eventTitle)
-                    val newDescriptionError = if (isEdit) null else Validation.tournamentDescriptionError(description)
+                    val newTitleError = Validation.tournamentTitleError(eventTitle)
+                    val newDescriptionError = Validation.tournamentDescriptionError(description)
                     val poolValid = VetoEngine.isPoolValid(matchFormat, pool.size)
                     val minMaps = matchFormat.mapsInSeries
                     titleError = newTitleError

@@ -406,6 +406,8 @@ fun TournamentDetailScreen(
             onConfirm = { input ->
                 viewModel.updateTournamentSettings(
                     tournamentId = tournament.id,
+                    title = input.title,
+                    description = input.description,
                     qualificationDays = input.qualificationDays,
                     qualifierCount = input.qualifierCount,
                     matchFormat = input.matchFormat,

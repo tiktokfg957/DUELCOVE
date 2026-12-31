@@ -27,7 +27,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +75,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
     val profile = state.profile ?: return
     var showEdit by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showTicket by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -199,9 +202,15 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                     onClick = { nav.navigate("notifications") }
                 )
                 MenuRow(
+                    icon = Icons.Rounded.SupportAgent,
+                    title = "Обращение к администратору",
+                    subtitle = "Вопрос, жалоба или спорная ситуация",
+                    onClick = { showTicket = true }
+                )
+                MenuRow(
                     icon = Icons.Rounded.Info,
                     title = "О приложении",
-                    subtitle = "DUELCOVE 0.2.0",
+                    subtitle = "DUELCOVE 0.3.0",
                     showDivider = false,
                     onClick = { showAbout = true }
                 )
@@ -216,8 +225,19 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
         }
 
         item {
+            DcSecondaryButton(
+                text = "Выйти из аккаунта",
+                icon = Icons.Rounded.Logout,
+                onClick = { viewModel.logout() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+            )
+        }
+
+        item {
             Text(
-                text = "DUELCOVE 0.2.0 • командные турниры Standoff 2",
+                text = "DUELCOVE 0.3.0 • командные турниры Standoff 2",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -232,10 +252,20 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
         EditProfileDialog(
             initialNickname = profile.nickname,
             initialPlayerId = profile.playerId,
+            requirePassword = state.onlineConfigured,
             onDismiss = { showEdit = false },
-            onSave = { nickname, playerId ->
-                viewModel.updateProfile(nickname, playerId)
+            onSave = { nickname, playerId, password ->
+                viewModel.updateProfile(nickname, playerId, password)
                 showEdit = false
+            }
+        )
+    }
+    if (showTicket) {
+        GeneralTicketDialog(
+            onDismiss = { showTicket = false },
+            onConfirm = { text ->
+                viewModel.sendGeneralTicket(text)
+                showTicket = false
             }
         )
     }
@@ -293,13 +323,16 @@ private fun MenuRow(
 private fun EditProfileDialog(
     initialNickname: String,
     initialPlayerId: String,
+    requirePassword: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit
+    onSave: (String, String, String?) -> Unit
 ) {
     var nickname by remember { mutableStateOf(initialNickname) }
     var playerId by remember { mutableStateOf(initialPlayerId) }
+    var password by remember { mutableStateOf("") }
     var nickError by remember { mutableStateOf<String?>(null) }
     var idError by remember { mutableStateOf<String?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -330,10 +363,20 @@ private fun EditProfileDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "ID указывается вами и не проверяется через Standoff 2.",
+                    text = "ID указывается вами и не проверяется через Standoff 2. Изменение ID в онлайн-режиме требует подтверждения паролем.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextMute
                 )
+                if (requirePassword) {
+                    Spacer(Modifier.height(10.dp))
+                    DcTextField(
+                        value = password,
+                        onValueChange = { password = it; passwordError = null },
+                        label = "Текущий пароль для подтверждения",
+                        password = true,
+                        error = passwordError
+                    )
+                }
             }
         },
         confirmButton = {
@@ -342,10 +385,12 @@ private fun EditProfileDialog(
                 onClick = {
                     val newNickError = Validation.nicknameError(nickname)
                     val newIdError = Validation.playerIdError(playerId)
+                    val newPassError = if (requirePassword && password.isEmpty()) "Введите текущий пароль" else null
                     nickError = newNickError
                     idError = newIdError
-                    if (newNickError == null && newIdError == null) {
-                        onSave(Validation.cleanNickname(nickname), Validation.cleanPlayerId(playerId))
+                    passwordError = newPassError
+                    if (newNickError == null && newIdError == null && newPassError == null) {
+                        onSave(Validation.cleanNickname(nickname), Validation.cleanPlayerId(playerId), password.ifBlank { null })
                     }
                 }
             )
@@ -353,6 +398,41 @@ private fun EditProfileDialog(
         dismissButton = {
             DcSecondaryButton(text = "Отмена", onClick = onDismiss)
         }
+    )
+}
+
+@Composable
+private fun GeneralTicketDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DcSurface,
+        title = { Text("Обращение к администратору", style = MaterialTheme.typography.titleLarge, color = DcText) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Опишите вопрос, жалобу или спорную ситуацию. Ответ придёт в уведомления.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
+                Spacer(Modifier.height(10.dp))
+                DcTextField(
+                    value = text,
+                    onValueChange = { text = it.take(500) },
+                    label = "Текст обращения",
+                    singleLine = false,
+                    minLines = 3
+                )
+            }
+        },
+        confirmButton = {
+            DcPrimaryButton(
+                text = "Отправить",
+                enabled = text.trim().length >= 5,
+                onClick = { onConfirm(text.trim()) }
+            )
+        },
+        dismissButton = { DcSecondaryButton(text = "Отмена", onClick = onDismiss) }
     )
 }
 
@@ -366,7 +446,7 @@ private fun AboutDialog(onlineConfigured: Boolean, onDismiss: () -> Unit) {
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Версия 0.2.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
+                Text("Версия 0.3.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "DUELCOVE — платформа организации командных турниров Standoff 2 5 на 5: квалификация с отдельной сеткой и сроком 1–5 дней, основной турнир, матч-комнаты, чат командиров, Ban/Pick карт, выбор создателя лобби, подтверждение результатов и административная панель. Участие бесплатное, без взносов и денежных призов.",
@@ -375,7 +455,7 @@ private fun AboutDialog(onlineConfigured: Boolean, onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = if (onlineConfigured) "Онлайн-режим: данные турниров, матч-комнат, чата, Ban/Pick и результатов синхронизируются через сервер Supabase. Room — локальный кэш. Матчи проводятся вручную в Standoff 2." else "Локальный режим: сервер не настроен (нет ключей Supabase в сборке). Турниры, чат и результаты хранятся только на этом устройстве и не видны другим игрокам. Это не онлайн-синхронизация.",
+                    text = if (onlineConfigured) "Онлайн-режим: аккаунты с подтверждением почты, команды, турниры, матч-комнаты, чат, Ban/Pick, результаты, обращения и уведомления синхронизируются через Supabase. Вход по игровому нику и паролю, отдельный вход администратора. Room — локальный кэш. Матчи проводятся вручную в Standoff 2." else "Локальный режим: сервер не настроен (нет ключей Supabase в сборке). Турниры, чат и результаты хранятся только на этом устройстве и не видны другим игрокам. Это не онлайн-синхронизация.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )

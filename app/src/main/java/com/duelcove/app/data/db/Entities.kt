@@ -22,7 +22,9 @@ data class TournamentEntity(
     val mapPool: String = "sandstone,province,rust,breeze,dune,hanami,prison",
     val resultRule: String = "OPPONENT_CONFIRM",
     val resultRulesText: String = "",
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    val isPaused: Boolean = false,
+    val pausedReason: String = ""
 )
 
 @Entity(tableName = "participants", indices = [Index("tournamentId")])
@@ -134,7 +136,8 @@ data class NotificationEntity(
     val title: String,
     val body: String,
     val createdAt: Long,
-    val isRead: Boolean = false
+    val isRead: Boolean = false,
+    val remoteId: Long = 0
 )
 
 /** Сессия veto карт для конкретного матча. */

@@ -74,6 +74,62 @@ import java.util.UUID
 import kotlin.random.Random
 
 /** Полное состояние приложения для интерфейса (локальный кэш Room + состояние онлайна). */
+data class AdminUserTeam(val id: Long, val name: String, val wins: Int, val matches: Int)
+
+data class AdminUserInfo(
+    val userId: String,
+    val nickname: String,
+    val playerId: String,
+    val createdAt: Long,
+    val isBlocked: Boolean,
+    val blockedReason: String,
+    val teams: List<AdminUserTeam>
+)
+
+data class AdminLogEntry(
+    val id: Long,
+    val adminName: String,
+    val actionType: String,
+    val objectType: String,
+    val objectId: String,
+    val details: String,
+    val createdAt: Long
+)
+
+/** Экран потока авторизации DUELCOVE. */
+sealed class AuthScreen {
+    object Login : AuthScreen()
+    object Register : AuthScreen()
+    data class Otp(
+        val email: String,
+        val maskedEmail: String,
+        val nickname: String,
+        val playerId: String,
+        val remember: Boolean
+    ) : AuthScreen()
+    object Forgot : AuthScreen()
+    data class ResetCode(val email: String, val maskedEmail: String) : AuthScreen()
+    object ResetDone : AuthScreen()
+    object AdminLogin : AuthScreen()
+}
+
+private data class AuthUiData(
+    val authReady: Boolean = false,
+    val sessionUserId: String? = null,
+    val adminSessionActive: Boolean = false,
+    val screen: AuthScreen = AuthScreen.Login,
+    val message: String? = null,
+    val busy: Boolean = false,
+    val userMessage: String? = null
+)
+
+private data class AdminData(
+    val isAdmin: Boolean = false,
+    val adminName: String = "",
+    val users: List<AdminUserInfo> = emptyList(),
+    val log: List<AdminLogEntry> = emptyList()
+)
+
 data class AppSnapshot(
     val profile: UserProfile? = null,
     val tournaments: List<TournamentEntity> = emptyList(),
@@ -88,7 +144,18 @@ data class AppSnapshot(
     val vetoActions: List<VetoActionEntity> = emptyList(),
     val matchMessages: List<MatchMessageEntity> = emptyList(),
     val tickets: List<AdminTicketEntity> = emptyList(),
-    val online: OnlineState = OnlineState()
+    val online: OnlineState = OnlineState(),
+    val serverIsAdmin: Boolean = false,
+    val adminName: String = "",
+    val adminUsers: List<AdminUserInfo> = emptyList(),
+    val adminLog: List<AdminLogEntry> = emptyList(),
+    val authReady: Boolean = false,
+    val loggedIn: Boolean = false,
+    val adminSessionActive: Boolean = false,
+    val authScreen: AuthScreen = AuthScreen.Login,
+    val authMessage: String? = null,
+    val authBusy: Boolean = false,
+    val message: String? = null
 )
 
 private data class CorePart(
@@ -149,9 +216,31 @@ class DuelcoveRepository(
     )
     val onlineState: StateFlow<OnlineState> = _onlineState
 
+    private val authUi = MutableStateFlow(AuthUiData())
+    private val adminData = MutableStateFlow(AdminData())
     private var session: OnlineSession? = null
+    private var lastOtpSentAt = 0L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
+
+    private fun updateAuth(block: (AuthUiData) -> AuthUiData) {
+        authUi.value = block(authUi.value)
+    }
+
+    private fun setSession(newSession: OnlineSession?) {
+        session = newSession
+        updateAuth {
+            it.copy(
+                sessionUserId = newSession?.userId,
+                adminSessionActive = newSession?.isAdminSession == true
+            )
+        }
+    }
+
+    /** Можно ли выполнять административные действия: локальный организатор или сессия владельца. */
+    private suspend fun isAdminAllowed(): Boolean =
+        if (online.configured) session?.isAdminSession == true
+        else profileStore.profile.first()?.isAdmin == true
 
     private val coreFlow: Flow<CorePart> = combine(
         profileStore.profile,
@@ -184,9 +273,15 @@ class DuelcoveRepository(
     val snapshot: Flow<AppSnapshot> = combine(
         combine(coreFlow, extraFlow) { core, extra -> core to extra },
         roomFlow,
-        onlineState
-    ) { pair, room, onlineState ->
+        combine(onlineState, authUi, adminData) { o, a, adm -> Triple(o, a, adm) }
+    ) { pair, room, triple ->
         val (core, extra) = pair
+        val (onlineState, auth, adm) = triple
+        val loggedIn = if (online.configured) {
+            auth.sessionUserId != null && !auth.adminSessionActive && core.profile != null
+        } else {
+            core.profile != null
+        }
         AppSnapshot(
             profile = core.profile,
             tournaments = core.tournaments,
@@ -201,17 +296,30 @@ class DuelcoveRepository(
             vetoActions = room.actions,
             matchMessages = room.messages,
             tickets = room.tickets,
-            online = onlineState
+            online = onlineState,
+            serverIsAdmin = if (online.configured) adm.isAdmin else core.profile?.isAdmin == true,
+            adminName = adm.adminName,
+            adminUsers = adm.users,
+            adminLog = adm.log,
+            authReady = auth.authReady,
+            loggedIn = loggedIn,
+            adminSessionActive = auth.adminSessionActive,
+            authScreen = auth.screen,
+            authMessage = auth.message,
+            authBusy = auth.busy,
+            message = auth.userMessage
         )
     }
 
-    /** Запускается один раз при старте приложения: онлайн-подключение, дедлайны, достижения. */
+    /** Запускается один раз при старте приложения: восстановление сессии, дедлайны, достижения. */
     suspend fun initialize() {
         syncAchievements()
         if (started) return
         started = true
         if (online.configured) {
-            connectOnline()
+            restoreOnlineSession()
+        } else {
+            updateAuth { it.copy(authReady = true) }
         }
         scope.launch {
             var ticks = 0
@@ -234,62 +342,348 @@ class DuelcoveRepository(
         }
     }
 
-    // ---------------------------------------------------------------- Онлайн-слой
+    // ---------------------------------------------------------------- Онлайн-слой и авторизация
 
     private suspend fun ensureOnlineSession(): OnlineSession? {
         if (!online.configured) return null
-        session?.let { return it }
-        return try {
-            val created = online.signInAnonymously()
-            session = created
-            created
-        } catch (e: Exception) {
-            _onlineState.value = _onlineState.value.copy(
-                connected = false,
-                message = "Онлайн недоступен: ${e.message ?: "ошибка сети"}"
-            )
-            null
-        }
+        return session
     }
 
-    private suspend fun connectOnline() {
-        val s = ensureOnlineSession() ?: return
+    /** Восстановление сессии при «Запомнить меня»: только refresh-токен, пароль не хранится. */
+    private suspend fun restoreOnlineSession() {
+        val stored = profileStore.currentRememberedSession()
+        if (stored == null) {
+            profileStore.clearProfile()
+            updateAuth { it.copy(authReady = true, screen = AuthScreen.Login, sessionUserId = null, adminSessionActive = false) }
+            _onlineState.value = _onlineState.value.copy(connected = false, message = "Онлайн-режим: войдите в аккаунт")
+            return
+        }
         try {
-            val profile = profileStore.profile.first()
-            if (profile != null) {
-                upsertOnlineProfile(s, profile.nickname, profile.playerId, profile.registeredAt)
-            }
-            _onlineState.value = _onlineState.value.copy(connected = true, message = "Онлайн-режим: синхронизация с сервером")
-            refreshOnline()
+            val refreshed = online.refreshSession(stored.refreshToken)
+            setSession(refreshed)
+            profileStore.saveSession(
+                StoredSession(refreshed.accessToken, refreshed.refreshToken, refreshed.userId, refreshed.expiresAt),
+                remember = true
+            )
+            refreshFromServer(refreshed)
+            if (profileStore.profile.first() == null) throw OnlineException("Профиль не найден. Войдите снова.")
+            _onlineState.value = _onlineState.value.copy(
+                connected = true, syncing = false, message = ONLINE_OK_MESSAGE,
+                lastSyncAt = System.currentTimeMillis()
+            )
         } catch (e: Exception) {
-            failOnline(e)
+            setSession(null)
+            profileStore.clearSession()
+            profileStore.clearProfile()
+            _onlineState.value = _onlineState.value.copy(connected = false, message = "Онлайн-режим: войдите в аккаунт")
+        } finally {
+            updateAuth { it.copy(authReady = true) }
         }
     }
 
-    private suspend fun upsertOnlineProfile(
-        s: OnlineSession,
+    fun openAuthScreen(screen: AuthScreen) {
+        updateAuth { it.copy(screen = screen, message = null, busy = false) }
+    }
+
+    fun clearAuthMessage() {
+        updateAuth { it.copy(message = null, userMessage = null) }
+    }
+
+    private suspend fun rememberSession(s: OnlineSession, remember: Boolean) {
+        profileStore.saveSession(
+            StoredSession(s.accessToken, s.refreshToken, s.userId, s.expiresAt),
+            remember = remember
+        )
+    }
+
+    /** Регистрация обычного пользователя: проверка уникальности, Supabase Auth, отправка OTP. */
+    suspend fun submitRegistration(
         nickname: String,
         playerId: String,
-        registeredAt: Long
-    ): UserProfile {
-        val params = JSONObject()
-            .put("p_nickname", nickname)
-            .put("p_player_id", playerId)
-            .put("p_registered_at", registeredAt)
-        val raw = online.rpc("dc_upsert_profile", params, s.accessToken)
-        val obj = SupabaseService.parseObject(raw)
-            ?: throw OnlineException("Сервер не вернул профиль")
-        val isAdmin = obj.optBoolean("is_admin", false)
-        val saved = UserProfile(
-            nickname = obj.optString("nickname", nickname),
-            playerId = obj.optString("player_id", playerId),
-            registeredAt = registeredAt,
-            userId = obj.optString("user_id", s.userId),
-            isAdmin = isAdmin
-        )
-        profileStore.save(saved)
-        return saved
+        email: String,
+        password: String,
+        remember: Boolean
+    ) {
+        if (authUi.value.busy) return
+        val cleanNick = Validation.cleanNickname(nickname)
+        val cleanId = Validation.cleanPlayerId(playerId)
+        val cleanEmail = email.trim().lowercase()
+        val validationError = Validation.nicknameError(cleanNick)
+            ?: Validation.playerIdError(cleanId)
+            ?: Validation.emailError(cleanEmail)
+            ?: Validation.passwordError(password)
+        if (validationError != null) {
+            updateAuth { it.copy(message = validationError) }
+            return
+        }
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            val availability = online.rpcPublic(
+                "dc_check_availability",
+                JSONObject().put("p_nickname", cleanNick).put("p_player_id", cleanId)
+            )
+            val availObj = SupabaseService.parseObject(availability)
+            if (availObj?.optBoolean("nickname_available", true) == false) {
+                throw OnlineException("Игровой ник уже занят")
+            }
+            if (availObj?.optBoolean("player_id_available", true) == false) {
+                throw OnlineException("Игровой ID уже привязан к другому аккаунту")
+            }
+            val outcome = online.signUpWithEmail(cleanEmail, password, cleanNick, cleanId)
+            lastOtpSentAt = System.currentTimeMillis()
+            if (outcome.needsOtp) {
+                val masked = Validation.maskEmail(cleanEmail)
+                updateAuth {
+                    it.copy(
+                        busy = false,
+                        screen = AuthScreen.Otp(cleanEmail, masked, cleanNick, cleanId, remember),
+                        message = "Код подтверждения отправлен на $masked. Введите код из письма."
+                    )
+                }
+            } else {
+                val newSession = outcome.session
+                if (newSession == null) throw OnlineException("Не удалось создать аккаунт. Повторите попытку.")
+                completeRegistration(newSession, cleanNick, cleanId, remember)
+            }
+        } catch (e: Exception) {
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось зарегистрироваться") }
+        }
     }
+
+    private suspend fun completeRegistration(
+        authSession: OnlineSession,
+        nickname: String,
+        playerId: String,
+        remember: Boolean
+    ) {
+        try {
+            val raw = online.rpc(
+                "dc_register_profile",
+                JSONObject().put("p_nickname", nickname).put("p_player_id", playerId),
+                authSession.accessToken
+            )
+            val obj = SupabaseService.parseObject(raw) ?: throw OnlineException("Сервер не вернул профиль")
+            val profile = UserProfile(
+                nickname = obj.optString("nickname", nickname),
+                playerId = obj.optString("player_id", playerId),
+                registeredAt = obj.longVal("created_at", System.currentTimeMillis()),
+                userId = obj.optString("user_id", authSession.userId),
+                isAdmin = false
+            )
+            profileStore.save(profile)
+            rememberSession(authSession, remember)
+            setSession(authSession)
+            refreshFromServer(authSession)
+            _onlineState.value = _onlineState.value.copy(
+                connected = true, syncing = false, message = ONLINE_OK_MESSAGE,
+                lastSyncAt = System.currentTimeMillis()
+            )
+            updateAuth {
+                it.copy(
+                    busy = false, message = null, screen = AuthScreen.Login,
+                    sessionUserId = authSession.userId, adminSessionActive = false
+                )
+            }
+            syncAchievements()
+        } catch (e: Exception) {
+            runCatching { online.signOut(authSession.accessToken) }
+            updateAuth {
+                it.copy(
+                    busy = false,
+                    screen = AuthScreen.Register,
+                    message = e.message ?: "Не удалось создать профиль"
+                )
+            }
+        }
+    }
+
+    /** Подтверждение кода из письма и активация профиля. */
+    suspend fun verifyEmailCode(code: String) {
+        val pending = authUi.value.screen as? AuthScreen.Otp ?: return
+        if (authUi.value.busy) return
+        if (code.trim().length < 4) {
+            updateAuth { it.copy(message = "Введите код подтверждения из письма") }
+            return
+        }
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            val authSession = online.verifyOtp("signup", pending.email, code)
+            completeRegistration(authSession, pending.nickname, pending.playerId, pending.remember)
+        } catch (e: Exception) {
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось подтвердить код") }
+        }
+    }
+
+    suspend fun resendEmailCode() {
+        val pending = authUi.value.screen as? AuthScreen.Otp ?: return
+        val elapsed = System.currentTimeMillis() - lastOtpSentAt
+        if (elapsed < 60_000L) {
+            val wait = ((60_000L - elapsed) / 1000L).coerceAtLeast(1L)
+            updateAuth { it.copy(message = "Повторная отправка возможна через $wait с") }
+            return
+        }
+        if (authUi.value.busy) return
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            online.resendOtp("signup", pending.email)
+            lastOtpSentAt = System.currentTimeMillis()
+            updateAuth { it.copy(busy = false, message = "Код отправлен повторно на ${pending.maskedEmail}") }
+        } catch (e: Exception) {
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось отправить код повторно") }
+        }
+    }
+
+    suspend fun backToLogin() {
+        updateAuth { it.copy(screen = AuthScreen.Login, message = null, busy = false) }
+    }
+
+    suspend fun backToRegister() {
+        updateAuth { it.copy(screen = AuthScreen.Register, message = null, busy = false) }
+    }
+
+    /** Вход обычного пользователя по игровому нику и паролю через сервер Edge Function dc-auth. */
+    suspend fun loginWithNickname(nickname: String, password: String, remember: Boolean) {
+        if (authUi.value.busy) return
+        val cleanNick = Validation.cleanNickname(nickname)
+        if (cleanNick.isEmpty()) { updateAuth { it.copy(message = "Введите игровой ник") }; return }
+        if (password.isEmpty()) { updateAuth { it.copy(message = "Введите пароль") }; return }
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            val json = online.invokeAuth(
+                "login",
+                JSONObject().put("nickname", cleanNick).put("password", password)
+            )
+            val newSession = online.parseAuthSession(json)
+            profileStore.clearProfile()
+            profileStore.saveSession(
+                StoredSession(newSession.accessToken, newSession.refreshToken, newSession.userId, newSession.expiresAt),
+                remember = remember
+            )
+            setSession(newSession)
+            refreshFromServer(newSession)
+            if (profileStore.profile.first() == null) {
+                throw OnlineException("Профиль не найден. Обратитесь к администратору.")
+            }
+            _onlineState.value = _onlineState.value.copy(
+                connected = true, syncing = false, message = ONLINE_OK_MESSAGE,
+                lastSyncAt = System.currentTimeMillis()
+            )
+            updateAuth { it.copy(busy = false, message = null, screen = AuthScreen.Login) }
+            syncAchievements()
+        } catch (e: Exception) {
+            runCatching { session?.let { online.signOut(it.accessToken) } }
+            setSession(null)
+            profileStore.clearSession()
+            profileStore.clearProfile()
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось войти") }
+        }
+    }
+
+    suspend fun requestPasswordReset(email: String) {
+        if (authUi.value.busy) return
+        val cleanEmail = email.trim().lowercase()
+        val err = Validation.emailError(cleanEmail)
+        if (err != null) { updateAuth { it.copy(message = err) }; return }
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            online.invokeAuth("recover", JSONObject().put("email", cleanEmail))
+            lastOtpSentAt = System.currentTimeMillis()
+            val masked = Validation.maskEmail(cleanEmail)
+            updateAuth {
+                it.copy(
+                    busy = false,
+                    screen = AuthScreen.ResetCode(cleanEmail, masked),
+                    message = "Если почта зарегистрирована, на $masked отправлен код восстановления."
+                )
+            }
+        } catch (e: Exception) {
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось отправить код") }
+        }
+    }
+
+    suspend fun confirmPasswordReset(code: String, newPassword: String) {
+        val pending = authUi.value.screen as? AuthScreen.ResetCode ?: return
+        if (authUi.value.busy) return
+        val passErr = Validation.passwordError(newPassword)
+        if (passErr != null) { updateAuth { it.copy(message = passErr) }; return }
+        if (code.trim().length < 4) { updateAuth { it.copy(message = "Введите код из письма") }; return }
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            val recoverySession = online.verifyOtp("recovery", pending.email, code)
+            online.updatePassword(recoverySession.accessToken, newPassword)
+            runCatching { online.signOut(recoverySession.accessToken) }
+            updateAuth {
+                it.copy(
+                    busy = false,
+                    screen = AuthScreen.ResetDone,
+                    message = "Пароль успешно изменён. Войдите с новым паролем."
+                )
+            }
+        } catch (e: Exception) {
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось изменить пароль") }
+        }
+    }
+
+    /** Отдельный вход администратора DUELCOVE (имя + пароль). Сессия не сохраняется на устройстве. */
+    suspend fun adminLogin(adminName: String, password: String) {
+        if (authUi.value.busy) return
+        val cleanName = adminName.trim()
+        val err = Validation.adminNameError(cleanName)
+        if (err != null) { updateAuth { it.copy(message = err) }; return }
+        if (password.isEmpty()) { updateAuth { it.copy(message = "Введите пароль администратора") }; return }
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            val json = online.invokeAuth(
+                "admin_login",
+                JSONObject().put("admin_name", cleanName).put("password", password)
+            )
+            val name = json.optJSONObject("admin")?.optString("name")?.ifBlank { cleanName } ?: cleanName
+            val adminSession = online.parseAuthSession(json, isAdmin = true, adminName = name)
+            profileStore.clearSession()
+            profileStore.clearProfile()
+            setSession(adminSession)
+            refreshFromServer(adminSession)
+            if (!adminData.value.isAdmin) {
+                throw OnlineException("Сервер не подтвердил права администратора")
+            }
+            _onlineState.value = _onlineState.value.copy(
+                connected = true, syncing = false, message = ONLINE_OK_MESSAGE,
+                lastSyncAt = System.currentTimeMillis()
+            )
+            updateAuth {
+                it.copy(busy = false, message = null, screen = AuthScreen.Login, adminSessionActive = true)
+            }
+        } catch (e: Exception) {
+            setSession(null)
+            profileStore.clearSession()
+            profileStore.clearProfile()
+            adminData.value = AdminData()
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось войти в панель администратора") }
+        }
+    }
+
+    /** Выход из аккаунта (обычного или администратора). */
+    suspend fun logout() {
+        val current = session
+        if (current != null) runCatching { online.signOut(current.accessToken) }
+        setSession(null)
+        profileStore.clearSession()
+        profileStore.clearProfile()
+        adminData.value = AdminData()
+        if (online.configured) {
+            _onlineState.value = _onlineState.value.copy(
+                connected = false, syncing = false, message = "Онлайн-режим: войдите в аккаунт"
+            )
+        }
+        updateAuth {
+            it.copy(
+                screen = AuthScreen.Login, message = null, busy = false,
+                sessionUserId = null, adminSessionActive = false, userMessage = null
+            )
+        }
+    }
+
+    suspend fun logoutAdmin() = logout()
 
     private suspend fun runOnlineRpc(name: String, params: JSONObject, refresh: Boolean = true): Result<String?> {
         return try {
@@ -344,16 +738,18 @@ class DuelcoveRepository(
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
         val localProfile = profileStore.profile.first()
         val me = root.optJSONArray("me")?.optJSONObject(0)
-        if (me != null && localProfile != null) {
-            val serverAdmin = me.optBoolean("is_admin", localProfile.isAdmin)
-            val serverNick = me.optString("nickname", localProfile.nickname)
-            val serverPlayer = me.optString("player_id", localProfile.playerId)
-            if (serverAdmin != localProfile.isAdmin || serverNick != localProfile.nickname ||
-                serverPlayer != localProfile.playerId
-            ) {
-                profileStore.save(
-                    localProfile.copy(nickname = serverNick, playerId = serverPlayer, isAdmin = serverAdmin)
+        if (me != null) {
+            val serverNick = me.optString("nickname", localProfile?.nickname ?: "")
+            val serverPlayer = me.optString("player_id", localProfile?.playerId ?: "")
+            if (serverNick.isNotBlank() && serverPlayer.isNotBlank()) {
+                val serverProfile = UserProfile(
+                    nickname = serverNick,
+                    playerId = serverPlayer,
+                    registeredAt = me.longVal("created_at", localProfile?.registeredAt ?: System.currentTimeMillis()),
+                    userId = me.optString("user_id", localProfile?.userId ?: session?.userId.orEmpty()),
+                    isAdmin = false
                 )
+                if (serverProfile != localProfile) profileStore.save(serverProfile)
             }
         }
 
@@ -366,7 +762,14 @@ class DuelcoveRepository(
         val teams = root.optJSONArray("teams") ?: JSONArray()
         val members = root.optJSONArray("team_members") ?: JSONArray()
         val tickets = root.optJSONArray("tickets") ?: JSONArray()
+        val notifications = root.optJSONArray("notifications") ?: JSONArray()
 
+        adminData.value = AdminData(
+            isAdmin = root.optBoolean("is_admin", false),
+            adminName = root.str("admin_name"),
+            users = parseAdminUsers(root.optJSONArray("admin_users")),
+            log = parseAdminLog(root.optJSONArray("admin_log"))
+        )
         val userId = localProfile?.userId.orEmpty()
         val teamEntities = (0 until teams.length()).mapNotNull { i -> teams.optJSONObject(i)?.let { parseTeam(it) } }
         val teamCaptainById = teamEntities.associate { it.id to it.captainUserId }
@@ -401,6 +804,17 @@ class DuelcoveRepository(
         val ticketEntities = (0 until tickets.length()).mapNotNull { i ->
             tickets.optJSONObject(i)?.let { parseTicket(it) }
         }
+        val notificationEntities = (0 until notifications.length()).mapNotNull { i ->
+            val o = notifications.optJSONObject(i) ?: return@mapNotNull null
+            NotificationEntity(
+                type = o.str("type", "SYSTEM"),
+                title = o.str("title"),
+                body = o.str("body"),
+                createdAt = o.longVal("created_at"),
+                isRead = o.optBoolean("is_read", false),
+                remoteId = o.longVal("id")
+            )
+        }
 
         db.withTransaction {
             matchRoomDao.deleteAllMessages()
@@ -422,6 +836,8 @@ class DuelcoveRepository(
             actionEntities.forEach { vetoDao.insertAction(it) }
             messageEntities.forEach { matchRoomDao.insertMessage(it) }
             ticketEntities.forEach { matchRoomDao.insertTicket(it) }
+            notificationDao.deleteAll()
+            notificationEntities.forEach { notificationDao.insert(it) }
         }
         recordOnlineFinishedMatches(tournamentEntities, participantEntities, matchEntities, userId)
         syncAchievements()
@@ -468,31 +884,21 @@ class DuelcoveRepository(
 
     // ---------------------------------------------------------------- Профиль
 
+    /** Локальный режим (сервер не настроен): создание локального профиля. */
     suspend fun register(nickname: String, playerId: String, isAdminRequested: Boolean = false) {
+        if (online.configured) return
         val cleanNick = Validation.cleanNickname(nickname)
         val cleanId = Validation.cleanPlayerId(playerId)
         val now = System.currentTimeMillis()
-        if (online.configured) {
-            val s = ensureOnlineSession() ?: return
-            try {
-                upsertOnlineProfile(s, cleanNick, cleanId, now)
-                _onlineState.value = _onlineState.value.copy(connected = true, message = ONLINE_OK_MESSAGE)
-                refreshOnline()
-            } catch (e: Exception) {
-                failOnline(e)
-                return
-            }
-        } else {
-            profileStore.save(
-                UserProfile(
-                    nickname = cleanNick,
-                    playerId = cleanId,
-                    registeredAt = now,
-                    userId = UUID.randomUUID().toString(),
-                    isAdmin = isAdminRequested
-                )
+        profileStore.save(
+            UserProfile(
+                nickname = cleanNick,
+                playerId = cleanId,
+                registeredAt = now,
+                userId = UUID.randomUUID().toString(),
+                isAdmin = isAdminRequested
             )
-        }
+        )
         notify(
             NotificationType.SYSTEM, "Добро пожаловать в DUELCOVE!",
             "Профиль «$cleanNick» создан. Соберите команду из 5 игроков и зарегистрируйте её на турнир."
@@ -500,15 +906,43 @@ class DuelcoveRepository(
         syncAchievements()
     }
 
-    suspend fun updateProfile(nickname: String, playerId: String) {
+    /** Изменение ника и игрового ID. В онлайн-режиме требует подтверждения паролем на сервере. */
+    suspend fun updateProfile(nickname: String, playerId: String, password: String? = null) {
         val current = profileStore.profile.first() ?: return
         val cleanNick = Validation.cleanNickname(nickname)
         val cleanId = Validation.cleanPlayerId(playerId)
+        val err = Validation.nicknameError(cleanNick) ?: Validation.playerIdError(cleanId)
+        if (err != null) { updateAuth { it.copy(userMessage = err) }; return }
         if (online.configured) {
-            val s = ensureOnlineSession() ?: return
-            runCatching { upsertOnlineProfile(s, cleanNick, cleanId, current.registeredAt) }
-                .onFailure { failOnline(it) }
-            refreshOnline()
+            val s = ensureOnlineSession()
+            if (s == null || s.isAdminSession) {
+                updateAuth { it.copy(userMessage = "Требуется вход игрока") }
+                return
+            }
+            if (password.isNullOrEmpty()) {
+                updateAuth { it.copy(userMessage = "Введите текущий пароль для подтверждения изменений") }
+                return
+            }
+            try {
+                val json = online.invokeAuth(
+                    "update_profile",
+                    JSONObject()
+                        .put("password", password)
+                        .put("nickname", cleanNick)
+                        .put("player_id", cleanId),
+                    userToken = s.accessToken
+                )
+                val profileObj = json.optJSONObject("profile")
+                val updated = current.copy(
+                    nickname = profileObj?.optString("nickname")?.ifBlank { cleanNick } ?: cleanNick,
+                    playerId = profileObj?.optString("player_id")?.ifBlank { cleanId } ?: cleanId
+                )
+                profileStore.save(updated)
+                updateAuth { it.copy(userMessage = "Профиль обновлён") }
+                refreshOnline()
+            } catch (e: Exception) {
+                updateAuth { it.copy(userMessage = e.message ?: "Не удалось изменить профиль") }
+            }
             return
         }
         profileStore.save(current.copy(nickname = cleanNick, playerId = cleanId))
@@ -677,8 +1111,7 @@ class DuelcoveRepository(
         resultRulesText: String,
         startAt: Long
     ): Long? {
-        val profile = profileStore.profile.first() ?: return null
-        if (!profile.isAdmin) return null
+        if (!isAdminAllowed()) return null
         val mainTeams = if (maxTeams == 4) 4 else 8
         val qualifiers = qualifierCount.coerceIn(2, mainTeams)
         val days = qualificationDays.coerceIn(1, 5)
@@ -737,6 +1170,8 @@ class DuelcoveRepository(
     /** Изменение настроек до запуска квалификации. */
     suspend fun updateTournamentSettings(
         tournamentId: Long,
+        title: String,
+        description: String,
         qualificationDays: Int,
         qualifierCount: Int,
         matchFormat: VetoFormat,
@@ -744,11 +1179,12 @@ class DuelcoveRepository(
         resultRule: ResultRule,
         resultRulesText: String
     ): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         val status = TournamentStatus.parse(tournament.status)
         if (status != TournamentStatus.DRAFT && status != TournamentStatus.REG_OPEN) return false
+        if (Validation.tournamentTitleError(title) != null) return false
+        if (Validation.tournamentDescriptionError(description) != null) return false
         val mainTeams = tournament.maxTeams
         val qualifiers = qualifierCount.coerceIn(2, mainTeams)
         val days = qualificationDays.coerceIn(1, 5)
@@ -757,6 +1193,8 @@ class DuelcoveRepository(
         if (online.configured) {
             val params = JSONObject()
                 .put("p_id", tournamentId)
+                .put("p_title", title.trim())
+                .put("p_description", description.trim())
                 .put("p_qualification_days", days)
                 .put("p_qualifier_count", qualifiers)
                 .put("p_match_format", matchFormat.name)
@@ -767,6 +1205,8 @@ class DuelcoveRepository(
         }
         tournamentDao.update(
             tournament.copy(
+                title = title.trim(),
+                description = description.trim(),
                 qualificationDays = days,
                 qualifierCount = qualifiers,
                 matchFormat = matchFormat.name,
@@ -779,8 +1219,7 @@ class DuelcoveRepository(
     }
 
     suspend fun startRegistration(tournamentId: Long): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         if (TournamentStatus.parse(tournament.status) != TournamentStatus.DRAFT) return false
         if (online.configured) {
@@ -858,8 +1297,7 @@ class DuelcoveRepository(
 
     /** Место организатора в основном турнире (без квалификации). */
     suspend fun promoteWildcard(tournamentId: Long, participantId: Long): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         val status = TournamentStatus.parse(tournament.status)
         if (status != TournamentStatus.REG_OPEN && status != TournamentStatus.QUALIFICATION_FINISHED) return false
@@ -900,8 +1338,7 @@ class DuelcoveRepository(
      * либо команд в квалификации недостаточно). Только администратор.
      */
     suspend fun startTournament(tournamentId: Long): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         if (TournamentStatus.parse(tournament.status) != TournamentStatus.REG_OPEN) return false
         val participants = tournamentDao.participantsOf(tournamentId)
@@ -983,8 +1420,7 @@ class DuelcoveRepository(
 
     /** Ручное завершение квалификации администратором (когда матчи целевого раунда завершены). */
     suspend fun finishQualification(tournamentId: Long): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         if (TournamentStatus.parse(tournament.status) != TournamentStatus.QUALIFICATION) return false
         val matches = tournamentDao.matchesOf(tournamentId)
@@ -1038,8 +1474,7 @@ class DuelcoveRepository(
 
     /** Запуск основной сетки из прошедших квалификацию команд и мест организатора. */
     suspend fun startMain(tournamentId: Long): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         if (TournamentStatus.parse(tournament.status) != TournamentStatus.QUALIFICATION_FINISHED) return false
         val participants = tournamentDao.participantsOf(tournamentId)
@@ -1073,8 +1508,7 @@ class DuelcoveRepository(
 
     /** Завершение турнира администратором (после подтверждённого финала). */
     suspend fun finishTournament(tournamentId: Long): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         if (TournamentStatus.parse(tournament.status) != TournamentStatus.MAIN) return false
         val mainMatches = tournamentDao.matchesOf(tournamentId)
@@ -1110,8 +1544,7 @@ class DuelcoveRepository(
 
     /** Исключение команды администратором с техническим поражением в незавершённых матчах. */
     suspend fun excludeTeam(tournamentId: Long, participantId: Long, reason: String): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val tournament = tournamentDao.getById(tournamentId) ?: return false
         val participants = tournamentDao.participantsOf(tournamentId)
         val target = participants.firstOrNull { it.id == participantId } ?: return false
@@ -1728,8 +2161,7 @@ class DuelcoveRepository(
                 .put("p_scheduled_at", scheduledAt)
             return runOnlineRpc("dc_admin_resolve", params).isSuccess
         }
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         val match = tournamentDao.getMatch(matchId) ?: return false
         val tournament = tournamentDao.getById(match.tournamentId) ?: return false
         val cleanReason = reason.trim().take(400)
@@ -1998,8 +2430,7 @@ class DuelcoveRepository(
     }
 
     suspend fun resolveTicket(ticketId: Long, reply: String): Boolean {
-        val profile = profileStore.profile.first() ?: return false
-        if (!profile.isAdmin) return false
+        if (!isAdminAllowed()) return false
         if (online.configured) {
             val params = JSONObject().put("p_ticket_id", ticketId).put("p_reply", reply.trim().take(400))
             return runOnlineRpc("dc_ticket_resolve", params).isSuccess
@@ -2018,13 +2449,94 @@ class DuelcoveRepository(
         return true
     }
 
+    suspend fun adminSetPaused(tournamentId: Long, paused: Boolean, reason: String) {
+        val clean = reason.trim().take(240)
+        if (online.configured) {
+            val ok = runOnlineRpc(
+                "dc_admin_set_paused",
+                JSONObject()
+                    .put("p_tournament_id", tournamentId)
+                    .put("p_paused", paused)
+                    .put("p_reason", clean)
+            ).isSuccess
+            if (!ok) updateAuth { it.copy(userMessage = "Не удалось изменить паузу турнира") }
+            return
+        }
+        val t = tournamentDao.getById(tournamentId) ?: return
+        tournamentDao.update(t.copy(isPaused = paused, pausedReason = if (paused) clean else ""))
+    }
+
+    suspend fun adminBlockUser(userId: String, reason: String) {
+        val clean = reason.trim().take(300)
+        val result = runOnlineRpc(
+            "dc_admin_block_user",
+            JSONObject().put("p_user_id", userId).put("p_reason", clean)
+        )
+        updateAuth {
+            it.copy(userMessage = if (result.isSuccess) "Пользователь заблокирован" else (result.exceptionOrNull()?.message ?: "Не удалось заблокировать пользователя"))
+        }
+    }
+
+    suspend fun adminUnblockUser(userId: String) {
+        val result = runOnlineRpc("dc_admin_unblock_user", JSONObject().put("p_user_id", userId))
+        updateAuth {
+            it.copy(userMessage = if (result.isSuccess) "Блокировка снята" else (result.exceptionOrNull()?.message ?: "Не удалось снять блокировку"))
+        }
+    }
+
+    /** Обращение к администратору из профиля (без привязки к матчу). */
+    suspend fun sendGeneralTicket(text: String) {
+        val clean = text.trim().take(500)
+        if (clean.isEmpty()) return
+        if (online.configured) {
+            val result = runOnlineRpc(
+                "dc_ticket_create",
+                JSONObject().put("p_tournament_id", 0).put("p_match_id", "").put("p_text", clean)
+            )
+            updateAuth {
+                it.copy(userMessage = if (result.isSuccess) "Обращение отправлено администратору" else (result.exceptionOrNull()?.message ?: "Не удалось отправить обращение"))
+            }
+            return
+        }
+        val profile = profileStore.profile.first() ?: return
+        matchRoomDao.insertTicket(
+            AdminTicketEntity(
+                tournamentId = 0,
+                matchId = "",
+                createdByTeamId = 0,
+                createdByName = profile.nickname,
+                text = clean,
+                status = TicketStatus.OPEN.name,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+        updateAuth { it.copy(userMessage = "Обращение отправлено организатору") }
+    }
+
     // ---------------------------------------------------------------- Уведомления, достижения, статистика
 
-    suspend fun markNotificationRead(id: Long) = notificationDao.markRead(id)
+    suspend fun markNotificationRead(id: Long) {
+        if (online.configured) {
+            val item = notificationDao.getAll().firstOrNull { it.id == id }
+            val remoteId = item?.remoteId ?: 0L
+            if (remoteId > 0) {
+                runCatching { runOnlineRpc("dc_notifications_read", JSONObject().put("p_id", remoteId)) }
+            }
+            return
+        }
+        notificationDao.markRead(id)
+    }
 
-    suspend fun markAllNotificationsRead() = notificationDao.markAllRead()
+    suspend fun markAllNotificationsRead() {
+        if (online.configured) {
+            runCatching { runOnlineRpc("dc_notifications_read_all", JSONObject()) }
+            return
+        }
+        notificationDao.markAllRead()
+    }
 
     private suspend fun notify(type: NotificationType, title: String, body: String) {
+        if (online.configured) return
         notificationDao.insert(
             NotificationEntity(
                 type = type.name,
@@ -2195,7 +2707,9 @@ private fun parseTournament(o: JSONObject): TournamentEntity = TournamentEntity(
     mapPool = o.str("map_pool", MapPool.ids.joinToString(",")),
     resultRule = o.str("result_rule", ResultRule.OPPONENT_CONFIRM.name),
     resultRulesText = o.str("result_rules_text"),
-    createdAt = o.longVal("created_at")
+    createdAt = o.longVal("created_at"),
+    isPaused = o.optBoolean("is_paused", false),
+    pausedReason = o.str("paused_reason")
 )
 
 private fun parseParticipant(o: JSONObject): ParticipantEntity = ParticipantEntity(
@@ -2356,3 +2870,51 @@ private fun BracketMatchEntity.toModel(): BracketMatch = BracketMatch(
     status = status,
     mapIds = mapIds
 )
+
+
+private fun parseAdminUsers(array: JSONArray?): List<AdminUserInfo> {
+    if (array == null) return emptyList()
+    val result = ArrayList<AdminUserInfo>()
+    for (i in 0 until array.length()) {
+        val o = array.optJSONObject(i) ?: continue
+        val teamsArray = o.optJSONArray("teams") ?: JSONArray()
+        val teams = ArrayList<AdminUserTeam>()
+        for (j in 0 until teamsArray.length()) {
+            val t = teamsArray.optJSONObject(j) ?: continue
+            teams += AdminUserTeam(
+                id = t.longVal("id"),
+                name = t.str("name"),
+                wins = t.intVal("wins"),
+                matches = t.intVal("matches")
+            )
+        }
+        result += AdminUserInfo(
+            userId = o.str("user_id"),
+            nickname = o.str("nickname"),
+            playerId = o.str("player_id"),
+            createdAt = o.longVal("created_at"),
+            isBlocked = o.optBoolean("is_blocked", false),
+            blockedReason = o.str("blocked_reason"),
+            teams = teams
+        )
+    }
+    return result
+}
+
+private fun parseAdminLog(array: JSONArray?): List<AdminLogEntry> {
+    if (array == null) return emptyList()
+    val result = ArrayList<AdminLogEntry>()
+    for (i in 0 until array.length()) {
+        val o = array.optJSONObject(i) ?: continue
+        result += AdminLogEntry(
+            id = o.longVal("id"),
+            adminName = o.str("admin_name"),
+            actionType = o.str("action_type"),
+            objectType = o.str("object_type"),
+            objectId = o.str("object_id"),
+            details = o.str("details"),
+            createdAt = o.longVal("created_at")
+        )
+    }
+    return result
+}

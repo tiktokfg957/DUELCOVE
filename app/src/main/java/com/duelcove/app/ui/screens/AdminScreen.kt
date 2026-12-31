@@ -1,5 +1,6 @@
 package com.duelcove.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import com.duelcove.app.data.AdminLogEntry
+import com.duelcove.app.data.AdminUserInfo
 import com.duelcove.app.data.DuelcoveRepository
 import com.duelcove.app.data.db.AdminTicketEntity
 import com.duelcove.app.data.db.BracketMatchEntity
@@ -81,8 +84,8 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
             DcHeader(title = "Административная панель", onBack = { nav.popBackStack() })
             EmptyState(
                 icon = Icons.Rounded.AdminPanelSettings,
-                title = "Доступ только для организатора",
-                text = "Обычный игрок не может управлять турнирами и результатами чужих матчей. Права организатора выдаются в профиле при регистрации или на сервере."
+                title = "Доступ только для администратора",
+                text = "Обычный игрок не может управлять турнирами и результатами чужих матчей. В онлайн-режиме права владельца подтверждает сервер; вход выполняется на отдельном экране DUELCOVE ADMIN."
             )
         }
         return
@@ -100,6 +103,10 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
     var replayTarget by remember { mutableStateOf<BracketMatchEntity?>(null) }
     var excludeTarget by remember { mutableStateOf<ParticipantEntity?>(null) }
     var ticketTarget by remember { mutableStateOf<AdminTicketEntity?>(null) }
+    var pauseTarget by remember { mutableStateOf<TournamentEntity?>(null) }
+    var blockTarget by remember { mutableStateOf<AdminUserInfo?>(null) }
+    var userSearch by remember { mutableStateOf("") }
+    var ticketFilter by remember { mutableStateOf("OPEN") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -107,12 +114,15 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
     ) {
         item {
             DcHeader(
-                title = "Административная панель",
-                subtitle = "Управление турнирами доступно только организатору",
-                onBack = { nav.popBackStack() },
+                title = "DUELCOVE ADMIN",
+                subtitle = if (state.adminName.isNotBlank()) "Владелец: ${state.adminName}" else "Панель владельца проекта",
+                onBack = { if (state.adminSessionActive) viewModel.logoutAdmin() else nav.popBackStack() },
                 actions = {
                     androidx.compose.material3.IconButton(onClick = { viewModel.refreshOnline() }) {
                         Icon(Icons.Rounded.DateRange, contentDescription = "Обновить", tint = DcRed)
+                    }
+                    if (state.adminSessionActive) {
+                        DcChip(text = "Выйти", selected = false, onClick = { viewModel.logoutAdmin() })
                     }
                 }
             )
@@ -122,6 +132,150 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
                 online = state.snapshot.online,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
+        }
+
+        // ------------------------------------------------------ Главная панель (сводка)
+        item { AdminDashboard(state) }
+
+        // ------------------------------------------------------ Пользователи
+        item { SectionHeader(title = "Пользователи (${state.adminUsers.size})") }
+        if (state.adminUsers.isEmpty()) {
+            item {
+                DcCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (state.onlineConfigured) "Зарегистрированных пользователей пока нет."
+                        else "Управление пользователями доступно в онлайн-режиме (Supabase).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextMute
+                    )
+                }
+            }
+        } else {
+            item {
+                DcTextField(
+                    value = userSearch,
+                    onValueChange = { userSearch = it },
+                    label = "Поиск по нику или игровому ID",
+                    placeholder = "Например, ShadowFox или 123456",
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+            }
+            val query = userSearch.trim().lowercase()
+            val filteredUsers = state.adminUsers.filter {
+                query.isEmpty() || it.nickname.lowercase().contains(query) || it.playerId.lowercase().contains(query)
+            }
+            if (filteredUsers.isEmpty()) {
+                item {
+                    DcCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                    ) {
+                        Text("Пользователи не найдены.", style = MaterialTheme.typography.bodySmall, color = DcTextMute)
+                    }
+                }
+            } else {
+                items(filteredUsers, key = { "adm-user-${it.userId}" }) { user ->
+                    AdminUserCard(
+                        user = user,
+                        onBlock = { blockTarget = user },
+                        onUnblock = { viewModel.adminUnblockUser(user.userId) }
+                    )
+                }
+            }
+        }
+
+        // ------------------------------------------------------ Журнал действий
+        item { SectionHeader(title = "Журнал действий (${state.adminLog.size})") }
+        if (state.adminLog.isEmpty()) {
+            item {
+                DcCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (state.onlineConfigured) "Административных действий пока нет."
+                        else "Журнал действий ведётся в онлайн-режиме на сервере.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextMute
+                    )
+                }
+            }
+        } else {
+            items(state.adminLog.take(80), key = { "adm-log-${it.id}" }) { entry ->
+                AdminLogCard(entry)
+            }
+        }
+
+        // ------------------------------------------------------ Все обращения и жалобы
+        val allTickets = state.snapshot.tickets.sortedByDescending { it.createdAt }
+        val shownTickets = when (ticketFilter) {
+            "OPEN" -> allTickets.filter { it.status == TicketStatus.OPEN.name }
+            "RESOLVED" -> allTickets.filter { it.status == TicketStatus.RESOLVED.name }
+            else -> allTickets
+        }
+        item { SectionHeader(title = "Обращения и жалобы (всего: ${allTickets.size})") }
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(listOf("OPEN" to "Новые и открытые", "RESOLVED" to "Закрытые", "ALL" to "Все")) { (key, label) ->
+                    DcChip(text = label, selected = ticketFilter == key, onClick = { ticketFilter = key })
+                }
+            }
+        }
+        if (shownTickets.isEmpty()) {
+            item {
+                DcCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                ) {
+                    Text("Обращений нет.", style = MaterialTheme.typography.bodySmall, color = DcTextMute)
+                }
+            }
+        } else {
+            items(shownTickets, key = { "adm-all-ticket-${it.id}" }) { ticket ->
+                val open = ticket.status == TicketStatus.OPEN.name
+                DcCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 3.dp),
+                    contentPadding = 12.dp,
+                    borderColor = if (open) DcAmber.copy(alpha = 0.5f) else com.duelcove.app.ui.theme.DcStroke
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = (if (open) "Новое / открытое" else "Закрыто") +
+                                    (if (ticket.matchId.isNotBlank()) " • матч ${ticket.matchId}" else " • общее обращение"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (open) DcAmber else DcTextMute
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(ticket.text, style = MaterialTheme.typography.bodySmall, color = DcText)
+                            Text(
+                                text = "От: ${ticket.createdByName.ifBlank { "—" }} • ${DateFormat.dateTime(ticket.createdAt)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DcTextMute
+                            )
+                            if (!open && ticket.adminReply.isNotBlank()) {
+                                Text("Ответ: ${ticket.adminReply}", style = MaterialTheme.typography.bodySmall, color = DcGreen)
+                            }
+                        }
+                        if (open) {
+                            Spacer(Modifier.width(8.dp))
+                            DcChip(text = "Ответить", selected = true, onClick = { ticketTarget = ticket })
+                        }
+                    }
+                }
+            }
         }
 
         if (selected == null) {
@@ -158,7 +312,8 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
                 state = state,
                 viewModel = viewModel,
                 nav = nav,
-                onEditSettings = { settingsTarget = selected }
+                onEditSettings = { settingsTarget = selected },
+                onPause = { pauseTarget = selected }
             )
         }
 
@@ -302,6 +457,8 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
             onConfirm = { input ->
                 viewModel.updateTournamentSettings(
                     tournamentId = settings.id,
+                    title = input.title,
+                    description = input.description,
                     qualificationDays = input.qualificationDays,
                     qualifierCount = input.qualifierCount,
                     matchFormat = input.matchFormat,
@@ -384,6 +541,196 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
             }
         )
     }
+
+    val pause = pauseTarget
+    if (pause != null) {
+        if (pause.isPaused) {
+            viewModel.adminSetPaused(pause.id, false, "")
+            pauseTarget = null
+        } else {
+            ReasonDialog(
+                title = "Приостановить турнир",
+                description = "Турнир «${pause.title}» будет приостановлен: регистрация, готовность, Ban/Pick и старт матчей временно блокируются. Возобновить можно в любой момент.",
+                confirmLabel = "Приостановить",
+                onDismiss = { pauseTarget = null },
+                onConfirm = { reason ->
+                    viewModel.adminSetPaused(pause.id, true, reason)
+                    pauseTarget = null
+                }
+            )
+        }
+    }
+
+    val block = blockTarget
+    if (block != null) {
+        BlockUserDialog(
+            user = block,
+            onDismiss = { blockTarget = null },
+            onConfirm = { reason ->
+                viewModel.adminBlockUser(block.userId, reason)
+                blockTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminDashboard(state: MainUiState) {
+    val tournaments = state.snapshot.tournaments
+    val activeTournaments = tournaments.count {
+        val s = TournamentStatus.parse(it.status)
+        s == TournamentStatus.QUALIFICATION || s == TournamentStatus.MAIN ||
+            s == TournamentStatus.QUALIFICATION_FINISHED || s == TournamentStatus.REG_OPEN
+    }
+    val finishedMatches = state.snapshot.bracketMatches.count { it.finished }
+    val pendingResults = state.snapshot.bracketMatches.count {
+        val s = MatchStatus.parse(it.status)
+        s == MatchStatus.RESULT_SUBMITTED || s == MatchStatus.DISPUTED || s == MatchStatus.ADMIN_REVIEW
+    }
+    val newTickets = state.snapshot.tickets.count { it.status == TicketStatus.OPEN.name }
+    DcCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        borderColor = DcRed.copy(alpha = 0.35f)
+    ) {
+        Text("Главная панель", style = MaterialTheme.typography.titleMedium, color = DcText)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AdminStat("Пользователи", if (state.onlineConfigured) state.adminUsers.size.toString() else "—", Modifier.weight(1f))
+            AdminStat("Команды", state.snapshot.teams.size.toString(), Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AdminStat("Турниры", tournaments.size.toString(), Modifier.weight(1f))
+            AdminStat("Активные", activeTournaments.toString(), Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AdminStat("Завершённые матчи", finishedMatches.toString(), Modifier.weight(1f))
+            AdminStat("Ждут подтверждения", pendingResults.toString(), Modifier.weight(1f), accent = DcAmber)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AdminStat("Новые обращения", newTickets.toString(), Modifier.weight(1f), accent = DcAmber)
+            AdminStat("Закрытые обращения", state.snapshot.tickets.count { it.status == TicketStatus.RESOLVED.name }.toString(), Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun AdminStat(label: String, value: String, modifier: Modifier = Modifier, accent: androidx.compose.ui.graphics.Color = DcText) {
+    Column(
+        modifier = modifier
+            .background(DcSurfaceHigh, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(value, style = MaterialTheme.typography.titleLarge, color = accent)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = DcTextMute, maxLines = 2)
+    }
+}
+
+@Composable
+private fun AdminUserCard(user: AdminUserInfo, onBlock: () -> Unit, onUnblock: () -> Unit) {
+    DcCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 3.dp),
+        contentPadding = 12.dp,
+        borderColor = if (user.isBlocked) DcRed.copy(alpha = 0.5f) else com.duelcove.app.ui.theme.DcStroke
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(user.nickname, style = MaterialTheme.typography.titleSmall, color = DcText)
+                Text(
+                    "ID игрока: ${user.playerId} • регистрация ${DateFormat.numericDate(user.createdAt)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
+                if (user.teams.isNotEmpty()) {
+                    Text(
+                        "Команды: " + user.teams.joinToString(", ") { "${it.name} (${it.wins}/${it.matches})" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextMute
+                    )
+                } else {
+                    Text("Без команды", style = MaterialTheme.typography.bodySmall, color = DcTextMute)
+                }
+                if (user.isBlocked) {
+                    Text(
+                        "Заблокирован: ${user.blockedReason.ifBlank { "нарушение правил" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DcRed
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            if (user.isBlocked) {
+                DcChip(text = "Разблокировать", selected = false, onClick = onUnblock)
+            } else {
+                DcChip(text = "Заблокировать", selected = false, onClick = onBlock)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminLogCard(entry: AdminLogEntry) {
+    DcCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 2.dp),
+        contentPadding = 10.dp
+    ) {
+        Text(
+            "${DateFormat.dateTime(entry.createdAt)} • ${entry.adminName.ifBlank { "Администратор" }}",
+            style = MaterialTheme.typography.labelSmall,
+            color = DcTextMute
+        )
+        Text(
+            "${entry.actionType}${if (entry.objectType.isNotBlank()) " • ${entry.objectType} ${entry.objectId}" else ""}",
+            style = MaterialTheme.typography.labelMedium,
+            color = DcRed
+        )
+        if (entry.details.isNotBlank()) {
+            Text(entry.details, style = MaterialTheme.typography.bodySmall, color = DcTextDim)
+        }
+    }
+}
+
+@Composable
+private fun BlockUserDialog(user: AdminUserInfo, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var reason by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DcSurface,
+        title = { Text("Заблокировать пользователя", style = MaterialTheme.typography.titleLarge, color = DcText) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Пользователь «${user.nickname}» (ID ${user.playerId}) не сможет входить в аккаунт и участвовать в турнирах до снятия блокировки.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
+                Spacer(Modifier.height(10.dp))
+                DcTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(300) },
+                    label = "Причина блокировки (обязательно)",
+                    singleLine = false,
+                    minLines = 2
+                )
+            }
+        },
+        confirmButton = {
+            DcPrimaryButton(
+                text = "Заблокировать",
+                enabled = reason.trim().length >= 3,
+                onClick = { onConfirm(reason.trim()) }
+            )
+        },
+        dismissButton = { DcSecondaryButton(text = "Отмена", onClick = onDismiss) }
+    )
 }
 
 @Composable
@@ -392,7 +739,8 @@ private fun AdminTournamentCard(
     state: MainUiState,
     viewModel: MainViewModel,
     nav: NavHostController,
-    onEditSettings: () -> Unit
+    onEditSettings: () -> Unit,
+    onPause: () -> Unit
 ) {
     val status = TournamentStatus.parse(tournament.status)
     val participants = state.participantsOf(tournament.id)
@@ -419,6 +767,13 @@ private fun AdminTournamentCard(
             style = MaterialTheme.typography.bodySmall,
             color = DcTextDim
         )
+        if (tournament.isPaused) {
+            Text(
+                text = "Турнир приостановлен администратором" + if (tournament.pausedReason.isNotBlank()) ": ${tournament.pausedReason}" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = DcAmber
+            )
+        }
         if (status == TournamentStatus.QUALIFICATION && tournament.qualificationEndsAt > 0) {
             Text(
                 text = "Срок квалификации: ${DateFormat.dateTime(tournament.qualificationEndsAt)} (${DateFormat.timeUntil(tournament.qualificationEndsAt)})",
@@ -499,6 +854,15 @@ private fun AdminTournamentCard(
             TournamentStatus.FINISHED -> {
                 Text("Турнир завершён. История матчей и матч-комнаты доступны для просмотра.", style = MaterialTheme.typography.bodySmall, color = DcTextMute)
             }
+        }
+        if (status != TournamentStatus.DRAFT && status != TournamentStatus.FINISHED) {
+            Spacer(Modifier.height(8.dp))
+            DcSecondaryButton(
+                text = if (tournament.isPaused) "Возобновить турнир" else "Приостановить турнир",
+                onClick = onPause,
+                contentColor = if (tournament.isPaused) DcGreen else DcAmber,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         Spacer(Modifier.height(8.dp))
         DcSecondaryButton(

@@ -166,6 +166,12 @@ interface NotificationDao {
     @Insert
     suspend fun insert(notification: NotificationEntity): Long
 
+    @Query("SELECT * FROM notifications ORDER BY createdAt DESC, id DESC")
+    suspend fun getAll(): List<NotificationEntity>
+
+    @Query("DELETE FROM notifications")
+    suspend fun deleteAll()
+
     @Query("UPDATE notifications SET isRead = 1 WHERE id = :id")
     suspend fun markRead(id: Long)
 

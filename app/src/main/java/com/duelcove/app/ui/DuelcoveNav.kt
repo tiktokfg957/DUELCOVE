@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.duelcove.app.ui.screens.AchievementsScreen
 import com.duelcove.app.ui.screens.AdminScreen
+import com.duelcove.app.ui.screens.AuthFlowScreen
 import com.duelcove.app.ui.screens.HomeScreen
 import com.duelcove.app.ui.screens.MatchRoomScreen
 import com.duelcove.app.ui.screens.NotificationsScreen
@@ -58,6 +60,7 @@ import com.duelcove.app.ui.screens.TournamentsScreen
 import com.duelcove.app.ui.theme.DcBg
 import com.duelcove.app.ui.theme.DcRed
 import com.duelcove.app.ui.theme.DcSurface
+import com.duelcove.app.ui.theme.DcSurfaceHigh
 import com.duelcove.app.ui.theme.DcText
 import com.duelcove.app.ui.theme.DcTextMute
 
@@ -90,10 +93,61 @@ fun DuelcoveRoot(viewModel: MainViewModel) {
     ) {
         when {
             state.loading -> SplashScreen()
+            state.onlineConfigured && !state.authReady -> SplashScreen()
+            state.onlineConfigured && state.adminSessionActive && state.isAdmin ->
+                AdminHost(state = state, viewModel = viewModel)
+            state.onlineConfigured && !state.loggedIn ->
+                AuthFlowScreen(state = state, viewModel = viewModel)
             state.profile == null -> OnboardingScreen(
                 onSubmit = { nickname, playerId, isAdmin -> viewModel.register(nickname, playerId, isAdmin) }
             )
             else -> MainScaffold(state = state, viewModel = viewModel)
+        }
+        val message = state.message
+        if (message != null) {
+            AlertDialog(
+                onDismissRequest = { viewModel.clearMessage() },
+                containerColor = DcSurface,
+                title = { Text("DUELCOVE", style = MaterialTheme.typography.titleMedium, color = DcText) },
+                text = { Text(message, style = MaterialTheme.typography.bodyMedium, color = DcText) },
+                confirmButton = {
+                    DcPrimaryButton(text = "Понятно", onClick = { viewModel.clearMessage() })
+                }
+            )
+        }
+    }
+}
+
+/** Отдельная оболочка панели владельца DUELCOVE: без нижних вкладок игрока. */
+@Composable
+private fun AdminHost(state: MainUiState, viewModel: MainViewModel) {
+    val nav = rememberNavController()
+    NavHost(navController = nav, startDestination = "admin") {
+        composable("admin") { AdminScreen(state, viewModel, nav) }
+        composable(
+            route = "tournament/{id}",
+            arguments = listOf(navArgument("id") { type = NavType.LongType })
+        ) { entry ->
+            val id = entry.arguments?.getLong("id") ?: -1L
+            TournamentDetailScreen(id, state, viewModel, nav)
+        }
+        composable(
+            route = "match/{tid}/{mid}",
+            arguments = listOf(
+                navArgument("tid") { type = NavType.LongType },
+                navArgument("mid") { type = NavType.StringType }
+            )
+        ) { entry ->
+            val tid = entry.arguments?.getLong("tid") ?: -1L
+            val mid = android.net.Uri.decode(entry.arguments?.getString("mid") ?: "")
+            MatchRoomScreen(tid, mid, state, viewModel, nav)
+        }
+        composable(
+            route = "team/{id}",
+            arguments = listOf(navArgument("id") { type = NavType.LongType })
+        ) { entry ->
+            val id = entry.arguments?.getLong("id") ?: -1L
+            TeamDetailScreen(id, state, viewModel, nav)
         }
     }
 }

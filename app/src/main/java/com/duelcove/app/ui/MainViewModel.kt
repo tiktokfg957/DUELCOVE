@@ -28,13 +28,81 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repository.initialize() }
     }
 
-    // Профиль
+    // Профиль и авторизация
     fun register(nickname: String, playerId: String, isAdmin: Boolean) {
         viewModelScope.launch { repository.register(nickname, playerId, isAdmin) }
     }
 
-    fun updateProfile(nickname: String, playerId: String) {
-        viewModelScope.launch { repository.updateProfile(nickname, playerId) }
+    fun updateProfile(nickname: String, playerId: String, password: String? = null) {
+        viewModelScope.launch { repository.updateProfile(nickname, playerId, password) }
+    }
+
+    fun submitRegistration(nickname: String, playerId: String, email: String, password: String, remember: Boolean) {
+        viewModelScope.launch { repository.submitRegistration(nickname, playerId, email, password, remember) }
+    }
+
+    fun verifyEmailCode(code: String) {
+        viewModelScope.launch { repository.verifyEmailCode(code) }
+    }
+
+    fun resendEmailCode() {
+        viewModelScope.launch { repository.resendEmailCode() }
+    }
+
+    fun login(nickname: String, password: String, remember: Boolean) {
+        viewModelScope.launch { repository.loginWithNickname(nickname, password, remember) }
+    }
+
+    fun requestPasswordReset(email: String) {
+        viewModelScope.launch { repository.requestPasswordReset(email) }
+    }
+
+    fun confirmPasswordReset(code: String, newPassword: String) {
+        viewModelScope.launch { repository.confirmPasswordReset(code, newPassword) }
+    }
+
+    fun adminLogin(adminName: String, password: String) {
+        viewModelScope.launch { repository.adminLogin(adminName, password) }
+    }
+
+    fun openAuthScreen(screen: com.duelcove.app.data.AuthScreen) {
+        repository.openAuthScreen(screen)
+    }
+
+    fun backToLogin() {
+        viewModelScope.launch { repository.backToLogin() }
+    }
+
+    fun backToRegister() {
+        viewModelScope.launch { repository.backToRegister() }
+    }
+
+    fun logout() {
+        viewModelScope.launch { repository.logout() }
+    }
+
+    fun logoutAdmin() {
+        viewModelScope.launch { repository.logoutAdmin() }
+    }
+
+    fun clearMessage() {
+        repository.clearAuthMessage()
+    }
+
+    fun adminSetPaused(tournamentId: Long, paused: Boolean, reason: String) {
+        viewModelScope.launch { repository.adminSetPaused(tournamentId, paused, reason) }
+    }
+
+    fun adminBlockUser(userId: String, reason: String) {
+        viewModelScope.launch { repository.adminBlockUser(userId, reason) }
+    }
+
+    fun adminUnblockUser(userId: String) {
+        viewModelScope.launch { repository.adminUnblockUser(userId) }
+    }
+
+    fun sendGeneralTicket(text: String) {
+        viewModelScope.launch { repository.sendGeneralTicket(text) }
     }
 
     // Команды
@@ -81,6 +149,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateTournamentSettings(
         tournamentId: Long,
+        title: String,
+        description: String,
         qualificationDays: Int,
         qualifierCount: Int,
         matchFormat: VetoFormat,
@@ -90,7 +160,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         viewModelScope.launch {
             repository.updateTournamentSettings(
-                tournamentId, qualificationDays, qualifierCount, matchFormat,
+                tournamentId, title, description, qualificationDays, qualifierCount, matchFormat,
                 mapPool, resultRule, resultRulesText
             )
         }
