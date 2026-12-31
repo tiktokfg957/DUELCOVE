@@ -55,6 +55,8 @@ jobs:
           DUELCOVE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           DUELCOVE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           DUELCOVE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # Необязательные секреты онлайн-бэкенда Supabase. Если не заданы, APK
+          # собирается в локальном режиме (без онлайн-синхронизации).
           DUELCOVE_SUPABASE_URL: ${{ secrets.DUELCOVE_SUPABASE_URL }}
           DUELCOVE_SUPABASE_ANON_KEY: ${{ secrets.DUELCOVE_SUPABASE_ANON_KEY }}
         run: ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
@@ -62,24 +64,24 @@ jobs:
       - name: Collect APKs
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/DUELCOVE-0.2.0-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk artifacts/DUELCOVE-0.2.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/DUELCOVE-0.3.0-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk artifacts/DUELCOVE-0.3.0.apk
           ls -la artifacts
-          test -s artifacts/DUELCOVE-0.2.0.apk
-          test -s artifacts/DUELCOVE-0.2.0-debug.apk
+          test -s artifacts/DUELCOVE-0.3.0.apk
+          test -s artifacts/DUELCOVE-0.3.0-debug.apk
 
       - name: Verify release APK metadata and signature
         run: |
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort | tail -1)
           AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 -type f | sort | tail -1)
-          "$APKSIGNER" verify --verbose --print-certs artifacts/DUELCOVE-0.2.0.apk
-          "$AAPT2" dump badging artifacts/DUELCOVE-0.2.0.apk | grep -E "package:|sdkVersion:|targetSdkVersion:|application-label:"
-          "$APKSIGNER" verify --verbose artifacts/DUELCOVE-0.2.0-debug.apk
+          "$APKSIGNER" verify --verbose --print-certs artifacts/DUELCOVE-0.3.0.apk
+          "$AAPT2" dump badging artifacts/DUELCOVE-0.3.0.apk | grep -E "package:|sdkVersion:|targetSdkVersion:|application-label:"
+          "$APKSIGNER" verify --verbose artifacts/DUELCOVE-0.3.0-debug.apk
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DUELCOVE-0.2.0-apk
+          name: DUELCOVE-0.3.0-apk
           path: artifacts/*.apk
           if-no-files-found: error
 
@@ -102,7 +104,7 @@ jobs:
       - name: Download APK artifacts
         uses: actions/download-artifact@v4
         with:
-          name: DUELCOVE-0.2.0-apk
+          name: DUELCOVE-0.3.0-apk
           path: artifacts
 
       - name: Create release and attach APKs
