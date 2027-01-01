@@ -1,0 +1,22 @@
+name: Temp import 0.4.0
+on:
+  workflow_dispatch:
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Import source tarball
+        run: |
+          curl -sSL -o /tmp/src.tar.gz https://envs.sh/o41Vm229.gz
+          tar -xzf /tmp/src.tar.gz -C .
+          git config user.name "DUELCOVE Import"
+          git config user.email "import@users.noreply.github.com"
+          git add -A
+          git commit -m "DUELCOVE 0.4.0: nickname auth, friends, notifications, secure session" || echo "no changes"
+          git push origin HEAD:main
