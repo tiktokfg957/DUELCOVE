@@ -82,17 +82,6 @@ object Validation {
         if (raw.trim().length > 240) "Описание слишком длинное: максимум 240 символов" else null
 
     const val PASSWORD_MIN = 8
-    const val OTP_LENGTH = 6
-    private val emailRegex = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
-
-    fun emailError(raw: String): String? {
-        val v = raw.trim()
-        return when {
-            v.isEmpty() -> "Введите адрес электронной почты"
-            v.length > 254 || !emailRegex.matches(v) -> "Введите корректный адрес электронной почты"
-            else -> null
-        }
-    }
 
     /** Проверка надёжности пароля: минимум 8 символов, буква и цифра. */
     fun passwordError(raw: String): String? {
@@ -106,15 +95,24 @@ object Validation {
         }
     }
 
-    /** Проверка шестизначного кода из письма Supabase Auth. */
-    fun otpCodeError(raw: String): String? {
-        val v = raw.trim()
-        return when {
-            v.isEmpty() -> "Введите код из письма"
-            v.length != OTP_LENGTH || v.any { !it.isDigit() } -> "Введите 6-значный код из письма"
-            else -> null
-        }
+    /** Повтор пароля должен совпадать с исходным паролем. */
+    fun passwordRepeatError(password: String, repeat: String): String? = when {
+        repeat.isEmpty() -> "Повторите пароль"
+        password != repeat -> "Пароли не совпадают"
+        else -> null
     }
+
+    /** Полная проверка формы регистрации (используется и на клиенте, и в тестах). */
+    fun registrationError(
+        nickname: String,
+        playerId: String,
+        password: String,
+        passwordRepeat: String
+    ): String? =
+        nicknameError(nickname)
+            ?: playerIdError(playerId)
+            ?: passwordError(password)
+            ?: passwordRepeatError(password, passwordRepeat)
 
     fun adminNameError(raw: String): String? {
         val v = raw.trim()
@@ -124,16 +122,5 @@ object Validation {
             v.length > 32 -> "Имя администратора слишком длинное: максимум 32 символа"
             else -> null
         }
-    }
-
-    /** Маска адреса для экрана подтверждения: p***@example.com. */
-    fun maskEmail(raw: String): String {
-        val email = raw.trim()
-        val at = email.indexOf('@')
-        if (at <= 0) return "***"
-        val name = email.substring(0, at)
-        val domain = email.substring(at)
-        val visible = name.take(1)
-        return if (domain.length <= 1) "$visible***" else "$visible***$domain"
     }
 }

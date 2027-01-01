@@ -6,6 +6,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -38,14 +41,10 @@ data class OnlineSession(
 
 class OnlineException(message: String) : Exception(message)
 
-data class SignUpOutcome(
-    val needsOtp: Boolean,
-    val session: OnlineSession?
-)
-
 /**
- * HTTP-клиент Supabase: Supabase Auth (email + пароль + OTP), PostgREST (RPC),
- * Edge Function dc-auth и Storage. В приложении используется только публичный anon-ключ.
+ * HTTP-клиент Supabase: Supabase Auth (сессия и refresh), PostgREST (RPC),
+ * Edge Function dc-auth, Realtime (WebSocket) и Storage.
+ * В приложении используется только публичный anon-ключ.
  * Все изменения данных выполняются серверными RPC-функциями с проверкой прав (см. supabase/schema.sql).
  */
 class SupabaseService(private val config: SupabaseConfig) {
@@ -104,70 +103,6 @@ class SupabaseService(private val config: SupabaseConfig) {
 
     // ------------------------------------------------------------ Supabase Auth
 
-    suspend fun signUpWithEmail(
-        email: String,
-        password: String,
-        nickname: String,
-        playerId: String
-    ): SignUpOutcome {
-        val payload = JSONObject()
-            .put("email", email)
-            .put("password", password)
-            .put("data", JSONObject().put("nickname", nickname).put("player_id", playerId))
-        val request = Request.Builder()
-            .url("${config.baseUrl}/auth/v1/signup")
-            .header("apikey", config.anonKey)
-            .header("Authorization", "Bearer ${config.anonKey}")
-            .post(payload.toString().toRequestBody(jsonType))
-            .build()
-        val (code, body) = executeRaw(request)
-        if (code !in 200..299) throw OnlineException(errorText(code, body))
-        val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
-        val session = parseSession(json.optJSONObject("session")) ?: parseSession(json)
-        return SignUpOutcome(needsOtp = session == null, session = session)
-    }
-
-    /** Проверка кода подтверждения Supabase OTP. type: signup | recovery | email. */
-    suspend fun verifyOtp(type: String, email: String, token: String): OnlineSession {
-        val payload = JSONObject()
-            .put("type", type)
-            .put("email", email)
-            .put("token", token.trim())
-        val request = Request.Builder()
-            .url("${config.baseUrl}/auth/v1/verify")
-            .header("apikey", config.anonKey)
-            .header("Authorization", "Bearer ${config.anonKey}")
-            .post(payload.toString().toRequestBody(jsonType))
-            .build()
-        val (code, body) = executeRaw(request)
-        if (code !in 200..299) {
-            val text = errorText(code, body)
-            val json = runCatching { JSONObject(body) }.getOrNull()
-            val raw = (json?.optString("error_description").orEmpty() + " " + json?.optString("msg").orEmpty() +
-                " " + json?.optString("error_code").orEmpty()).lowercase()
-            throw OnlineException(
-                when {
-                    raw.contains("used") -> "Код уже использован. Запросите новый код."
-                    else -> text
-                }
-            )
-        }
-        val json = runCatching { JSONObject(body) }.getOrElse { throw OnlineException("Некорректный ответ сервера") }
-        return parseSession(json) ?: throw OnlineException("Не удалось подтвердить код. Запросите новый.")
-    }
-
-    suspend fun resendOtp(type: String, email: String) {
-        val payload = JSONObject().put("type", type).put("email", email)
-        val request = Request.Builder()
-            .url("${config.baseUrl}/auth/v1/resend")
-            .header("apikey", config.anonKey)
-            .header("Authorization", "Bearer ${config.anonKey}")
-            .post(payload.toString().toRequestBody(jsonType))
-            .build()
-        val (code, body) = executeRaw(request)
-        if (code !in 200..299) throw OnlineException(errorText(code, body))
-    }
-
     suspend fun refreshSession(refreshToken: String): OnlineSession {
         val payload = JSONObject().put("refresh_token", refreshToken)
         val request = Request.Builder()
@@ -182,18 +117,6 @@ class SupabaseService(private val config: SupabaseConfig) {
         return parseSession(json) ?: throw OnlineException("Сессия истекла. Войдите снова.")
     }
 
-    suspend fun updatePassword(accessToken: String, newPassword: String) {
-        val payload = JSONObject().put("password", newPassword)
-        val request = Request.Builder()
-            .url("${config.baseUrl}/auth/v1/user")
-            .header("apikey", config.anonKey)
-            .header("Authorization", "Bearer $accessToken")
-            .put(payload.toString().toRequestBody(jsonType))
-            .build()
-        val (code, body) = executeRaw(request)
-        if (code !in 200..299) throw OnlineException(errorText(code, body))
-    }
-
     suspend fun signOut(accessToken: String) {
         runCatching {
             val request = Request.Builder()
@@ -204,6 +127,84 @@ class SupabaseService(private val config: SupabaseConfig) {
                 .build()
             executeRaw(request)
         }
+    }
+
+    /**
+     * Realtime-подписка на уведомления и заявки в друзья.
+     * Используется токен пользователя, поэтому Supabase Realtime применяет RLS.
+     * При любом событии вызывается onEvent (дальше выполняется синхронизация).
+     */
+    fun openRealtime(userToken: String, userId: String, onEvent: () -> Unit): WebSocket? {
+        if (!config.enabled || userToken.isBlank() || userId.isBlank()) return null
+        val wsUrl = config.baseUrl
+            .replaceFirst("https://", "wss://")
+            .replaceFirst("http://", "ws://") +
+            "/realtime/v1/websocket?apikey=${config.anonKey}&vsn=1.0.0"
+        val request = Request.Builder().url(wsUrl).build()
+        return runCatching {
+            client.newWebSocket(request, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val joinNotifications = JSONObject()
+                        .put("topic", "realtime:public:dc_notifications:user_id=eq.$userId")
+                        .put("event", "phx_join")
+                        .put(
+                            "payload",
+                            JSONObject()
+                                .put(
+                                    "config",
+                                    JSONObject()
+                                        .put("broadcast", JSONObject().put("ack", false))
+                                        .put("presence", JSONObject().put("key", ""))
+                                        .put(
+                                            "postgres_changes",
+                                            JSONArray().put(
+                                                JSONObject()
+                                                    .put("event", "*")
+                                                    .put("schema", "public")
+                                                    .put("table", "dc_notifications")
+                                                    .put("filter", "user_id=eq.$userId")
+                                            )
+                                        )
+                                )
+                                .put("access_token", userToken)
+                        )
+                        .put("ref", "1")
+                    val joinRequests = JSONObject()
+                        .put("topic", "realtime:public:dc_friend_requests")
+                        .put("event", "phx_join")
+                        .put(
+                            "payload",
+                            JSONObject()
+                                .put(
+                                    "config",
+                                    JSONObject()
+                                        .put("broadcast", JSONObject().put("ack", false))
+                                        .put("presence", JSONObject().put("key", ""))
+                                        .put(
+                                            "postgres_changes",
+                                            JSONArray().put(
+                                                JSONObject()
+                                                    .put("event", "*")
+                                                    .put("schema", "public")
+                                                    .put("table", "dc_friend_requests")
+                                            )
+                                        )
+                                )
+                                .put("access_token", userToken)
+                        )
+                        .put("ref", "2")
+                    webSocket.send(joinNotifications.toString())
+                    webSocket.send(joinRequests.toString())
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+                    if (json.optString("event") == "postgres_changes") {
+                        runCatching { onEvent() }
+                    }
+                }
+            })
+        }.getOrNull()
     }
 
     /** Вызов Edge Function dc-auth. Возвращает JSON-ответ или бросает OnlineException с русским текстом. */

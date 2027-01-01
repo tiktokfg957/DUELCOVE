@@ -37,32 +37,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repository.updateProfile(nickname, playerId, password) }
     }
 
-    fun submitRegistration(nickname: String, playerId: String, email: String, password: String, remember: Boolean) {
-        viewModelScope.launch { repository.submitRegistration(nickname, playerId, email, password, remember) }
-    }
-
-    fun verifyEmailCode(code: String) {
-        viewModelScope.launch { repository.verifyEmailCode(code) }
-    }
-
-    fun resendEmailCode() {
-        viewModelScope.launch { repository.resendEmailCode() }
+    fun submitRegistration(nickname: String, playerId: String, password: String, passwordRepeat: String, remember: Boolean) {
+        viewModelScope.launch { repository.submitRegistration(nickname, playerId, password, passwordRepeat, remember) }
     }
 
     fun login(nickname: String, password: String, remember: Boolean) {
         viewModelScope.launch { repository.loginWithNickname(nickname, password, remember) }
     }
 
-    fun requestPasswordReset(email: String) {
-        viewModelScope.launch { repository.requestPasswordReset(email) }
+    // Друзья
+    fun searchFriend(playerId: String) {
+        viewModelScope.launch { repository.searchFriend(playerId) }
     }
 
-    fun resendResetCode() {
-        viewModelScope.launch { repository.resendResetCode() }
+    fun sendFriendRequest(playerId: String) {
+        viewModelScope.launch { repository.sendFriendRequest(playerId) }
     }
 
-    fun confirmPasswordReset(code: String, newPassword: String) {
-        viewModelScope.launch { repository.confirmPasswordReset(code, newPassword) }
+    fun respondFriendRequest(requestId: Long, accept: Boolean) {
+        viewModelScope.launch { repository.respondFriendRequest(requestId, accept) }
+    }
+
+    fun removeFriend(userId: String) {
+        viewModelScope.launch { repository.removeFriend(userId) }
+    }
+
+    fun clearFriendsMessage() {
+        repository.clearFriendsMessage()
+    }
+
+    fun clearFriendSearch() {
+        repository.clearFriendSearch()
     }
 
     fun adminLogin(adminName: String, password: String) {

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MilitaryTech
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
@@ -552,6 +553,9 @@ fun notificationIcon(type: String): ImageVector = when (type) {
     NotificationType.TOURNAMENT.name -> Icons.Rounded.Flag
     NotificationType.MATCH.name -> Icons.Rounded.Bolt
     NotificationType.TEAM.name -> Icons.Rounded.Groups
+    NotificationType.FRIEND_REQUEST.name,
+    NotificationType.FRIEND_ACCEPTED.name,
+    NotificationType.FRIEND_DECLINED.name -> Icons.Rounded.PersonAdd
     else -> Icons.Rounded.Shield
 }
 

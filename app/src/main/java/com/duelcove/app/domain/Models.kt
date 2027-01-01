@@ -101,6 +101,9 @@ enum class NotificationType(val label: String) {
     TOURNAMENT("Турнир"),
     MATCH("Матч"),
     TEAM("Команда"),
+    FRIEND_REQUEST("Заявка в друзья"),
+    FRIEND_ACCEPTED("Друзья"),
+    FRIEND_DECLINED("Друзья"),
     SYSTEM("Система")
 }
 

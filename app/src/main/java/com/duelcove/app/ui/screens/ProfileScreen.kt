@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -202,6 +203,12 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                     onClick = { nav.navigate("notifications") }
                 )
                 MenuRow(
+                    icon = Icons.Rounded.PersonAdd,
+                    title = "Друзья",
+                    subtitle = if (state.incomingFriendRequestCount > 0) "Входящих заявок: ${state.incomingFriendRequestCount}" else "Найти друга по Standoff 2 ID",
+                    onClick = { nav.navigate("friends") }
+                )
+                MenuRow(
                     icon = Icons.Rounded.SupportAgent,
                     title = "Обращение к администратору",
                     subtitle = "Вопрос, жалоба или спорная ситуация",
@@ -210,7 +217,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                 MenuRow(
                     icon = Icons.Rounded.Info,
                     title = "О приложении",
-                    subtitle = "DUELCOVE 0.3.1",
+                    subtitle = "DUELCOVE 0.4.0",
                     showDivider = false,
                     onClick = { showAbout = true }
                 )
@@ -237,7 +244,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
 
         item {
             Text(
-                text = "DUELCOVE 0.3.1 • командные турниры Standoff 2",
+                text = "DUELCOVE 0.4.0 • командные турниры Standoff 2",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -446,7 +453,7 @@ private fun AboutDialog(onlineConfigured: Boolean, onDismiss: () -> Unit) {
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Версия 0.3.1", style = MaterialTheme.typography.titleSmall, color = DcRed)
+                Text("Версия 0.4.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "DUELCOVE — платформа организации командных турниров Standoff 2 5 на 5: квалификация с отдельной сеткой и сроком 1–5 дней, основной турнир, матч-комнаты, чат командиров, Ban/Pick карт, выбор создателя лобби, подтверждение результатов и административная панель. Участие бесплатное, без взносов и денежных призов.",
@@ -455,7 +462,7 @@ private fun AboutDialog(onlineConfigured: Boolean, onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = if (onlineConfigured) "Онлайн-режим: аккаунты с подтверждением почты, команды, турниры, матч-комнаты, чат, Ban/Pick, результаты, обращения и уведомления синхронизируются через Supabase. Вход по игровому нику и паролю, отдельный вход администратора. Room — локальный кэш. Матчи проводятся вручную в Standoff 2." else "Локальный режим: сервер не настроен (нет ключей Supabase в сборке). Турниры, чат и результаты хранятся только на этом устройстве и не видны другим игрокам. Это не онлайн-синхронизация.",
+                    text = if (onlineConfigured) "Онлайн-режим: регистрация и вход по игровому нику и паролю (без почты), друзья, заявки, уведомления, команды, турниры, матч-комнаты, чат, Ban/Pick, результаты и обращения синхронизируются через Supabase. Отдельный вход администратора. Room — локальный кэш. Матчи проводятся вручную в Standoff 2." else "Локальный режим: сервер не настроен (нет ключей Supabase в сборке). Турниры, чат и результаты хранятся только на этом устройстве и не видны другим игрокам. Это не онлайн-синхронизация.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DcTextDim
                 )

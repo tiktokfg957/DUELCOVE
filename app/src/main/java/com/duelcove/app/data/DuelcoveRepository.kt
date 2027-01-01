@@ -34,6 +34,10 @@ import com.duelcove.app.domain.Achievements
 import com.duelcove.app.domain.BracketEngine
 import com.duelcove.app.domain.BracketMatch
 import com.duelcove.app.domain.DateFormat
+import com.duelcove.app.domain.FriendRelation
+import com.duelcove.app.domain.FriendRequest
+import com.duelcove.app.domain.FriendSearchResult
+import com.duelcove.app.domain.FriendUser
 import com.duelcove.app.domain.GameFormat
 import com.duelcove.app.domain.MapPool
 import com.duelcove.app.domain.MapScore
@@ -67,6 +71,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.WebSocket
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -100,18 +105,19 @@ data class AdminLogEntry(
 sealed class AuthScreen {
     object Login : AuthScreen()
     object Register : AuthScreen()
-    data class Otp(
-        val email: String,
-        val maskedEmail: String,
-        val nickname: String,
-        val playerId: String,
-        val remember: Boolean
-    ) : AuthScreen()
-    object Forgot : AuthScreen()
-    data class ResetCode(val email: String, val maskedEmail: String) : AuthScreen()
-    object ResetDone : AuthScreen()
     object AdminLogin : AuthScreen()
 }
+
+/** Состояние экрана друзей: список, заявки и поиск. */
+data class FriendsUiData(
+    val friends: List<FriendUser> = emptyList(),
+    val incoming: List<FriendRequest> = emptyList(),
+    val outgoing: List<FriendRequest> = emptyList(),
+    val search: FriendSearchResult? = null,
+    val searching: Boolean = false,
+    val busy: Boolean = false,
+    val message: String? = null
+)
 
 private data class AuthUiData(
     val authReady: Boolean = false,
@@ -140,6 +146,13 @@ data class AppSnapshot(
     val userMatches: List<UserMatchEntity> = emptyList(),
     val achievements: List<AchievementEntity> = emptyList(),
     val notifications: List<NotificationEntity> = emptyList(),
+    val friends: List<FriendUser> = emptyList(),
+    val friendRequestsIncoming: List<FriendRequest> = emptyList(),
+    val friendRequestsOutgoing: List<FriendRequest> = emptyList(),
+    val friendSearch: FriendSearchResult? = null,
+    val friendSearching: Boolean = false,
+    val friendsBusy: Boolean = false,
+    val friendsMessage: String? = null,
     val vetoSessions: List<VetoSessionEntity> = emptyList(),
     val vetoActions: List<VetoActionEntity> = emptyList(),
     val matchMessages: List<MatchMessageEntity> = emptyList(),
@@ -180,6 +193,13 @@ private data class RoomPart(
     val tickets: List<AdminTicketEntity>
 )
 
+private data class QuadUi(
+    val online: OnlineState,
+    val auth: AuthUiData,
+    val admin: AdminData,
+    val friends: FriendsUiData
+)
+
 /**
  * Единая точка доступа к данным DUELCOVE.
  *
@@ -218,8 +238,9 @@ class DuelcoveRepository(
 
     private val authUi = MutableStateFlow(AuthUiData())
     private val adminData = MutableStateFlow(AdminData())
+    private val friendsUi = MutableStateFlow(FriendsUiData())
     private var session: OnlineSession? = null
-    private var lastOtpSentAt = 0L
+    private var realtimeSocket: WebSocket? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
 
@@ -273,10 +294,13 @@ class DuelcoveRepository(
     val snapshot: Flow<AppSnapshot> = combine(
         combine(coreFlow, extraFlow) { core, extra -> core to extra },
         roomFlow,
-        combine(onlineState, authUi, adminData) { o, a, adm -> Triple(o, a, adm) }
-    ) { pair, room, triple ->
+        combine(onlineState, authUi, adminData, friendsUi) { o, a, adm, friends -> QuadUi(o, a, adm, friends) }
+    ) { pair, room, quad ->
         val (core, extra) = pair
-        val (onlineState, auth, adm) = triple
+        val onlineState = quad.online
+        val auth = quad.auth
+        val adm = quad.admin
+        val friends = quad.friends
         val loggedIn = if (online.configured) {
             auth.sessionUserId != null && !auth.adminSessionActive && core.profile != null
         } else {
@@ -292,6 +316,13 @@ class DuelcoveRepository(
             userMatches = extra.userMatches,
             achievements = extra.achievements,
             notifications = extra.notifications,
+            friends = friends.friends,
+            friendRequestsIncoming = friends.incoming,
+            friendRequestsOutgoing = friends.outgoing,
+            friendSearch = friends.search,
+            friendSearching = friends.searching,
+            friendsBusy = friends.busy,
+            friendsMessage = friends.message,
             vetoSessions = room.sessions,
             vetoActions = room.actions,
             matchMessages = room.messages,
@@ -365,6 +396,7 @@ class DuelcoveRepository(
                 StoredSession(refreshed.accessToken, refreshed.refreshToken, refreshed.userId, refreshed.expiresAt),
                 remember = true
             )
+            startRealtimeListener(refreshed)
             refreshFromServer(refreshed)
             if (profileStore.profile.first() == null) throw OnlineException("Профиль не найден. Войдите снова.")
             _onlineState.value = _onlineState.value.copy(
@@ -372,9 +404,11 @@ class DuelcoveRepository(
                 lastSyncAt = System.currentTimeMillis()
             )
         } catch (e: Exception) {
+            stopRealtimeListener()
             setSession(null)
             profileStore.clearSession()
             profileStore.clearProfile()
+            friendsUi.value = FriendsUiData()
             _onlineState.value = _onlineState.value.copy(connected = false, message = "Онлайн-режим: войдите в аккаунт")
         } finally {
             updateAuth { it.copy(authReady = true) }
@@ -389,150 +423,93 @@ class DuelcoveRepository(
         updateAuth { it.copy(message = null, userMessage = null) }
     }
 
-    private suspend fun rememberSession(s: OnlineSession, remember: Boolean) {
-        profileStore.saveSession(
-            StoredSession(s.accessToken, s.refreshToken, s.userId, s.expiresAt),
-            remember = remember
-        )
-    }
-
-    /** Регистрация обычного пользователя: проверка уникальности, Supabase Auth, отправка OTP. */
+    /** Регистрация без почты: ник, Standoff 2 ID, пароль и повтор. Все проверки на сервере. */
     suspend fun submitRegistration(
         nickname: String,
         playerId: String,
-        email: String,
         password: String,
+        passwordRepeat: String,
         remember: Boolean
     ) {
         if (authUi.value.busy) return
         val cleanNick = Validation.cleanNickname(nickname)
         val cleanId = Validation.cleanPlayerId(playerId)
-        val cleanEmail = email.trim().lowercase()
-        val validationError = Validation.nicknameError(cleanNick)
-            ?: Validation.playerIdError(cleanId)
-            ?: Validation.emailError(cleanEmail)
-            ?: Validation.passwordError(password)
+        val validationError = Validation.registrationError(cleanNick, cleanId, password, passwordRepeat)
         if (validationError != null) {
             updateAuth { it.copy(message = validationError) }
             return
         }
+        if (!online.configured) {
+            updateAuth { it.copy(message = "Регистрация доступна только в онлайн-режиме") }
+            return
+        }
         updateAuth { it.copy(busy = true, message = null) }
         try {
-            val availability = online.rpcPublic(
-                "dc_check_availability",
-                JSONObject().put("p_nickname", cleanNick).put("p_player_id", cleanId)
+            val json = online.invokeAuth(
+                "register",
+                JSONObject()
+                    .put("nickname", cleanNick)
+                    .put("player_id", cleanId)
+                    .put("password", password)
+                    .put("password_repeat", passwordRepeat)
             )
-            val availObj = SupabaseService.parseObject(availability)
-            if (availObj?.optBoolean("nickname_available", true) == false) {
-                throw OnlineException("Игровой ник уже занят")
-            }
-            if (availObj?.optBoolean("player_id_available", true) == false) {
-                throw OnlineException("Игровой ID уже привязан к другому аккаунту")
-            }
-            val outcome = online.signUpWithEmail(cleanEmail, password, cleanNick, cleanId)
-            lastOtpSentAt = System.currentTimeMillis()
-            if (outcome.needsOtp) {
-                val masked = Validation.maskEmail(cleanEmail)
-                updateAuth {
-                    it.copy(
-                        busy = false,
-                        screen = AuthScreen.Otp(cleanEmail, masked, cleanNick, cleanId, remember),
-                        message = "Код подтверждения отправлен на $masked. Введите код из письма."
-                    )
-                }
-            } else {
-                val newSession = outcome.session
-                if (newSession == null) throw OnlineException("Не удалось создать аккаунт. Повторите попытку.")
-                completeRegistration(newSession, cleanNick, cleanId, remember)
-            }
-        } catch (e: Exception) {
-            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось зарегистрироваться") }
-        }
-    }
-
-    private suspend fun completeRegistration(
-        authSession: OnlineSession,
-        nickname: String,
-        playerId: String,
-        remember: Boolean
-    ) {
-        try {
-            val raw = online.rpc(
-                "dc_register_profile",
-                JSONObject().put("p_nickname", nickname).put("p_player_id", playerId),
-                authSession.accessToken
-            )
-            val obj = SupabaseService.parseObject(raw) ?: throw OnlineException("Сервер не вернул профиль")
-            val profile = UserProfile(
-                nickname = obj.optString("nickname", nickname),
-                playerId = obj.optString("player_id", playerId),
-                registeredAt = obj.longVal("created_at", System.currentTimeMillis()),
-                userId = obj.optString("user_id", authSession.userId),
-                isAdmin = false
-            )
-            profileStore.save(profile)
-            rememberSession(authSession, remember)
-            setSession(authSession)
-            refreshFromServer(authSession)
-            _onlineState.value = _onlineState.value.copy(
-                connected = true, syncing = false, message = ONLINE_OK_MESSAGE,
-                lastSyncAt = System.currentTimeMillis()
-            )
+            val newSession = online.parseAuthSession(json)
+            finishUserLogin(newSession, remember)
             updateAuth {
                 it.copy(
                     busy = false, message = null, screen = AuthScreen.Login,
-                    sessionUserId = authSession.userId, adminSessionActive = false
+                    sessionUserId = newSession.userId, adminSessionActive = false
                 )
             }
             syncAchievements()
         } catch (e: Exception) {
-            runCatching { online.signOut(authSession.accessToken) }
+            runCatching { session?.let { online.signOut(it.accessToken) } }
+            stopRealtimeListener()
+            setSession(null)
+            profileStore.clearSession()
+            profileStore.clearProfile()
             updateAuth {
                 it.copy(
                     busy = false,
                     screen = AuthScreen.Register,
-                    message = e.message ?: "Не удалось создать профиль"
+                    message = e.message ?: "Не удалось зарегистрироваться"
                 )
             }
         }
     }
 
-    /** Подтверждение кода из письма и активация профиля. */
-    suspend fun verifyEmailCode(code: String) {
-        val pending = authUi.value.screen as? AuthScreen.Otp ?: return
-        if (authUi.value.busy) return
-        val codeError = Validation.otpCodeError(code)
-        if (codeError != null) {
-            updateAuth { it.copy(message = codeError) }
-            return
+    /** Общий финиш входа/регистрации: безопасная сессия, профиль и подписка Realtime. */
+    private suspend fun finishUserLogin(newSession: OnlineSession, remember: Boolean) {
+        profileStore.clearProfile()
+        profileStore.saveSession(
+            StoredSession(newSession.accessToken, newSession.refreshToken, newSession.userId, newSession.expiresAt),
+            remember = remember
+        )
+        setSession(newSession)
+        startRealtimeListener(newSession)
+        refreshFromServer(newSession)
+        if (profileStore.profile.first() == null) {
+            stopRealtimeListener()
+            throw OnlineException("Профиль не найден. Повторите вход.")
         }
-        updateAuth { it.copy(busy = true, message = null) }
-        try {
-            // type=email принимает код из письма подтверждения регистрации.
-            val authSession = online.verifyOtp("email", pending.email, code)
-            completeRegistration(authSession, pending.nickname, pending.playerId, pending.remember)
-        } catch (e: Exception) {
-            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось подтвердить код") }
+        _onlineState.value = _onlineState.value.copy(
+            connected = true, syncing = false, message = ONLINE_OK_MESSAGE,
+            lastSyncAt = System.currentTimeMillis()
+        )
+    }
+
+    private fun startRealtimeListener(s: OnlineSession) {
+        stopRealtimeListener()
+        realtimeSocket = online.openRealtime(s.accessToken, s.userId) {
+            scope.launch {
+                if (session?.accessToken == s.accessToken) runCatching { refreshOnline() }
+            }
         }
     }
 
-    suspend fun resendEmailCode() {
-        val pending = authUi.value.screen as? AuthScreen.Otp ?: return
-        val elapsed = System.currentTimeMillis() - lastOtpSentAt
-        if (elapsed < 60_000L) {
-            val wait = ((60_000L - elapsed) / 1000L).coerceAtLeast(1L)
-            updateAuth { it.copy(message = "Повторная отправка возможна через $wait с") }
-            return
-        }
-        if (authUi.value.busy) return
-        updateAuth { it.copy(busy = true, message = null) }
-        try {
-            online.resendOtp("signup", pending.email)
-            lastOtpSentAt = System.currentTimeMillis()
-            updateAuth { it.copy(busy = false, message = "Код отправлен повторно на ${pending.maskedEmail}") }
-        } catch (e: Exception) {
-            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось отправить код повторно") }
-        }
+    private fun stopRealtimeListener() {
+        runCatching { realtimeSocket?.close(1000, "session closed") }
+        realtimeSocket = null
     }
 
     suspend fun backToLogin() {
@@ -556,93 +533,16 @@ class DuelcoveRepository(
                 JSONObject().put("nickname", cleanNick).put("password", password)
             )
             val newSession = online.parseAuthSession(json)
-            profileStore.clearProfile()
-            profileStore.saveSession(
-                StoredSession(newSession.accessToken, newSession.refreshToken, newSession.userId, newSession.expiresAt),
-                remember = remember
-            )
-            setSession(newSession)
-            refreshFromServer(newSession)
-            if (profileStore.profile.first() == null) {
-                throw OnlineException("Профиль не найден. Обратитесь к администратору.")
-            }
-            _onlineState.value = _onlineState.value.copy(
-                connected = true, syncing = false, message = ONLINE_OK_MESSAGE,
-                lastSyncAt = System.currentTimeMillis()
-            )
+            finishUserLogin(newSession, remember)
             updateAuth { it.copy(busy = false, message = null, screen = AuthScreen.Login) }
             syncAchievements()
         } catch (e: Exception) {
             runCatching { session?.let { online.signOut(it.accessToken) } }
+            stopRealtimeListener()
             setSession(null)
             profileStore.clearSession()
             profileStore.clearProfile()
             updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось войти") }
-        }
-    }
-
-    suspend fun requestPasswordReset(email: String) {
-        if (authUi.value.busy) return
-        val cleanEmail = email.trim().lowercase()
-        val err = Validation.emailError(cleanEmail)
-        if (err != null) { updateAuth { it.copy(message = err) }; return }
-        updateAuth { it.copy(busy = true, message = null) }
-        try {
-            online.invokeAuth("recover", JSONObject().put("email", cleanEmail))
-            lastOtpSentAt = System.currentTimeMillis()
-            val masked = Validation.maskEmail(cleanEmail)
-            updateAuth {
-                it.copy(
-                    busy = false,
-                    screen = AuthScreen.ResetCode(cleanEmail, masked),
-                    message = "Если почта зарегистрирована, на $masked отправлен код восстановления."
-                )
-            }
-        } catch (e: Exception) {
-            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось отправить код") }
-        }
-    }
-
-    suspend fun resendResetCode() {
-        val pending = authUi.value.screen as? AuthScreen.ResetCode ?: return
-        val elapsed = System.currentTimeMillis() - lastOtpSentAt
-        if (elapsed < 60_000L) {
-            val wait = ((60_000L - elapsed) / 1000L).coerceAtLeast(1L)
-            updateAuth { it.copy(message = "Повторная отправка возможна через $wait с") }
-            return
-        }
-        if (authUi.value.busy) return
-        updateAuth { it.copy(busy = true, message = null) }
-        try {
-            online.invokeAuth("recover", JSONObject().put("email", pending.email))
-            lastOtpSentAt = System.currentTimeMillis()
-            updateAuth { it.copy(busy = false, message = "Код отправлен повторно на ${pending.maskedEmail}") }
-        } catch (e: Exception) {
-            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось отправить код повторно") }
-        }
-    }
-
-    suspend fun confirmPasswordReset(code: String, newPassword: String) {
-        val pending = authUi.value.screen as? AuthScreen.ResetCode ?: return
-        if (authUi.value.busy) return
-        val passErr = Validation.passwordError(newPassword)
-        if (passErr != null) { updateAuth { it.copy(message = passErr) }; return }
-        val codeError = Validation.otpCodeError(code)
-        if (codeError != null) { updateAuth { it.copy(message = codeError) }; return }
-        updateAuth { it.copy(busy = true, message = null) }
-        try {
-            val recoverySession = online.verifyOtp("recovery", pending.email, code)
-            online.updatePassword(recoverySession.accessToken, newPassword)
-            runCatching { online.signOut(recoverySession.accessToken) }
-            updateAuth {
-                it.copy(
-                    busy = false,
-                    screen = AuthScreen.ResetDone,
-                    message = "Пароль успешно изменён. Войдите с новым паролем."
-                )
-            }
-        } catch (e: Exception) {
-            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось изменить пароль") }
         }
     }
 
@@ -664,6 +564,7 @@ class DuelcoveRepository(
             profileStore.clearSession()
             profileStore.clearProfile()
             setSession(adminSession)
+            startRealtimeListener(adminSession)
             refreshFromServer(adminSession)
             if (!adminData.value.isAdmin) {
                 throw OnlineException("Сервер не подтвердил права администратора")
@@ -676,6 +577,7 @@ class DuelcoveRepository(
                 it.copy(busy = false, message = null, screen = AuthScreen.Login, adminSessionActive = true)
             }
         } catch (e: Exception) {
+            stopRealtimeListener()
             setSession(null)
             profileStore.clearSession()
             profileStore.clearProfile()
@@ -688,10 +590,12 @@ class DuelcoveRepository(
     suspend fun logout() {
         val current = session
         if (current != null) runCatching { online.signOut(current.accessToken) }
+        stopRealtimeListener()
         setSession(null)
         profileStore.clearSession()
         profileStore.clearProfile()
         adminData.value = AdminData()
+        friendsUi.value = FriendsUiData()
         if (online.configured) {
             _onlineState.value = _onlineState.value.copy(
                 connected = false, syncing = false, message = "Онлайн-режим: войдите в аккаунт"
@@ -792,7 +696,7 @@ class DuelcoveRepository(
             users = parseAdminUsers(root.optJSONArray("admin_users")),
             log = parseAdminLog(root.optJSONArray("admin_log"))
         )
-        val userId = localProfile?.userId.orEmpty()
+        val userId = session?.userId ?: localProfile?.userId.orEmpty()
         val teamEntities = (0 until teams.length()).mapNotNull { i -> teams.optJSONObject(i)?.let { parseTeam(it) } }
         val teamCaptainById = teamEntities.associate { it.id to it.captainUserId }
         val memberEntities = (0 until members.length()).mapNotNull { i ->
@@ -837,6 +741,13 @@ class DuelcoveRepository(
                 remoteId = o.longVal("id")
             )
         }
+        val friendsArray = root.optJSONArray("friends") ?: JSONArray()
+        val friendRequestsObj = root.optJSONObject("friend_requests")
+        val friendEntities = (0 until friendsArray.length()).mapNotNull { i ->
+            friendsArray.optJSONObject(i)?.let { parseFriend(it) }
+        }
+        val incomingRequests = parseFriendRequests(friendRequestsObj?.optJSONArray("incoming"))
+        val outgoingRequests = parseFriendRequests(friendRequestsObj?.optJSONArray("outgoing"))
 
         db.withTransaction {
             matchRoomDao.deleteAllMessages()
@@ -861,6 +772,11 @@ class DuelcoveRepository(
             notificationDao.deleteAll()
             notificationEntities.forEach { notificationDao.insert(it) }
         }
+        friendsUi.value = friendsUi.value.copy(
+            friends = friendEntities,
+            incoming = incomingRequests,
+            outgoing = outgoingRequests
+        )
         recordOnlineFinishedMatches(tournamentEntities, participantEntities, matchEntities, userId)
         syncAchievements()
     }
@@ -2535,6 +2451,124 @@ class DuelcoveRepository(
         updateAuth { it.copy(userMessage = "Обращение отправлено организатору") }
     }
 
+    // ---------------------------------------------------------------- Друзья
+
+    fun clearFriendsMessage() {
+        friendsUi.value = friendsUi.value.copy(message = null)
+    }
+
+    fun clearFriendSearch() {
+        friendsUi.value = friendsUi.value.copy(search = null, message = null)
+    }
+
+    suspend fun searchFriend(playerId: String) {
+        val cleanId = Validation.cleanPlayerId(playerId)
+        val err = Validation.playerIdError(cleanId)
+        if (err != null) {
+            friendsUi.value = friendsUi.value.copy(message = err, search = null)
+            return
+        }
+        if (!online.configured) {
+            friendsUi.value = friendsUi.value.copy(
+                searching = false, search = null,
+                message = "Поиск друзей доступен только в онлайн-режиме"
+            )
+            return
+        }
+        if (friendsUi.value.searching) return
+        friendsUi.value = friendsUi.value.copy(searching = true, message = null, search = null)
+        try {
+            val s = ensureOnlineSession() ?: throw OnlineException("Войдите в аккаунт")
+            val raw = online.rpc("dc_friend_find", JSONObject().put("p_player_id", cleanId), s.accessToken)
+            val o = SupabaseService.parseObject(raw) ?: throw OnlineException("Некорректный ответ сервера")
+            val found = o.optBoolean("found", false)
+            val result = FriendSearchResult(
+                found = found,
+                userId = if (found) o.str("user_id") else "",
+                nickname = if (found) o.str("nickname") else "",
+                playerId = if (found) o.str("player_id") else "",
+                relation = if (found) FriendRelation.parse(o.str("relation", "NONE")) else FriendRelation.NONE,
+                requestId = o.longVal("request_id")
+            )
+            friendsUi.value = friendsUi.value.copy(
+                searching = false,
+                search = result,
+                message = if (found) null else "Пользователь не найден"
+            )
+        } catch (e: Exception) {
+            friendsUi.value = friendsUi.value.copy(
+                searching = false, search = null,
+                message = e.message ?: "Не удалось выполнить поиск"
+            )
+        }
+    }
+
+    suspend fun sendFriendRequest(playerId: String) {
+        if (friendsUi.value.busy) return
+        if (!online.configured) {
+            friendsUi.value = friendsUi.value.copy(message = "Друзья доступны только в онлайн-режиме")
+            return
+        }
+        friendsUi.value = friendsUi.value.copy(busy = true, message = null)
+        val result = runOnlineRpc(
+            "dc_friend_request_send",
+            JSONObject().put("p_player_id", Validation.cleanPlayerId(playerId))
+        )
+        if (result.isSuccess) {
+            val current = friendsUi.value.search
+            friendsUi.value = friendsUi.value.copy(
+                busy = false,
+                search = current?.copy(relation = FriendRelation.OUTGOING),
+                message = "Заявка отправлена"
+            )
+        } else {
+            friendsUi.value = friendsUi.value.copy(
+                busy = false,
+                message = result.exceptionOrNull()?.message ?: "Не удалось отправить заявку"
+            )
+        }
+    }
+
+    suspend fun respondFriendRequest(requestId: Long, accept: Boolean) {
+        if (friendsUi.value.busy) return
+        if (!online.configured) return
+        friendsUi.value = friendsUi.value.copy(busy = true, message = null)
+        val result = runOnlineRpc(
+            "dc_friend_respond",
+            JSONObject().put("p_request_id", requestId).put("p_accept", accept)
+        )
+        if (result.isSuccess) {
+            friendsUi.value = friendsUi.value.copy(
+                busy = false,
+                message = if (accept) "Заявка принята" else "Заявка отклонена"
+            )
+        } else {
+            friendsUi.value = friendsUi.value.copy(
+                busy = false,
+                message = result.exceptionOrNull()?.message ?: "Не удалось обработать заявку"
+            )
+        }
+    }
+
+    suspend fun removeFriend(friendUserId: String) {
+        if (friendsUi.value.busy) return
+        if (!online.configured) return
+        if (friendUserId.isBlank()) return
+        friendsUi.value = friendsUi.value.copy(busy = true, message = null)
+        val result = runOnlineRpc(
+            "dc_friend_remove",
+            JSONObject().put("p_friend_user_id", friendUserId)
+        )
+        if (result.isSuccess) {
+            friendsUi.value = friendsUi.value.copy(busy = false, message = "Пользователь удалён из друзей")
+        } else {
+            friendsUi.value = friendsUi.value.copy(
+                busy = false,
+                message = result.exceptionOrNull()?.message ?: "Не удалось удалить из друзей"
+            )
+        }
+    }
+
     // ---------------------------------------------------------------- Уведомления, достижения, статистика
 
     suspend fun markNotificationRead(id: Long) {
@@ -2711,6 +2745,30 @@ private fun JSONObject.longVal(key: String, default: Long = 0L): Long = longOrNu
 private fun JSONObject.intVal(key: String, default: Int = 0): Int = longOrNull(key)?.toInt() ?: default
 private fun JSONObject.str(key: String, default: String = ""): String =
     if (!has(key) || isNull(key)) default else optString(key, default)
+
+private fun parseFriend(o: JSONObject): FriendUser = FriendUser(
+    userId = o.str("user_id"),
+    nickname = o.str("nickname"),
+    playerId = o.str("player_id"),
+    since = o.longVal("since")
+)
+
+private fun parseFriendRequest(o: JSONObject): FriendRequest = FriendRequest(
+    id = o.longVal("id"),
+    userId = o.str("user_id"),
+    nickname = o.str("nickname"),
+    playerId = o.str("player_id"),
+    createdAt = o.longVal("created_at")
+)
+
+private fun parseFriendRequests(array: JSONArray?): List<FriendRequest> {
+    if (array == null) return emptyList()
+    val result = ArrayList<FriendRequest>()
+    for (i in 0 until array.length()) {
+        array.optJSONObject(i)?.let { result.add(parseFriendRequest(it)) }
+    }
+    return result
+}
 
 private fun parseTournament(o: JSONObject): TournamentEntity = TournamentEntity(
     id = o.longVal("id"),

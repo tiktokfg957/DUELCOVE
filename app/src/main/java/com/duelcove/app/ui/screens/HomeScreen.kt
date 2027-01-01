@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -135,7 +136,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
             }
         }
 
-        item { QuickActionsRow(nav) }
+        item { QuickActionsRow(nav, state.incomingFriendRequestCount) }
 
         item {
             SectionHeader(
@@ -189,7 +190,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
 
         item {
             Text(
-                text = if (state.onlineConfigured) "DUELCOVE 0.2.0 • данные синхронизируются с сервером" else "DUELCOVE 0.2.0 • локальный режим: данные только на этом устройстве",
+                text = if (state.onlineConfigured) "DUELCOVE 0.4.0 • данные синхронизируются с сервером" else "DUELCOVE 0.4.0 • локальный режим: данные только на этом устройстве",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -306,22 +307,31 @@ private fun NearestTournamentCard(tournament: TournamentEntity, participantCount
 }
 
 @Composable
-private fun QuickActionsRow(nav: NavHostController) {
+private fun QuickActionsRow(nav: NavHostController, incomingFriendRequests: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         QuickAction("Турниры", Icons.Rounded.EmojiEvents, Modifier.weight(1f)) { nav.openTab("tournaments") }
         QuickAction("Команды", Icons.Rounded.Groups, Modifier.weight(1f)) { nav.openTab("teams") }
+        QuickAction("Друзья", Icons.Rounded.PersonAdd, Modifier.weight(1f), badge = incomingFriendRequests) {
+            nav.navigate("friends")
+        }
         QuickAction("Рейтинг", Icons.Rounded.Leaderboard, Modifier.weight(1f)) { nav.openTab("rating") }
         QuickAction("Награды", Icons.Rounded.WorkspacePremium, Modifier.weight(1f)) { nav.navigate("achievements") }
     }
 }
 
 @Composable
-private fun QuickAction(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun QuickAction(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    badge: Int = 0,
+    onClick: () -> Unit
+) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
@@ -338,6 +348,24 @@ private fun QuickAction(label: String, icon: ImageVector, modifier: Modifier = M
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = DcRed, modifier = Modifier.size(22.dp))
+            if (badge > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 2.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(DcRed),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (badge > 9) "9+" else badge.toString(),
+                        color = Color.White,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, color = DcTextDim, maxLines = 1)

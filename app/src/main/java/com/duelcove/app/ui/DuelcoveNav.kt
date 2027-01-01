@@ -46,6 +46,7 @@ import androidx.navigation.navArgument
 import com.duelcove.app.ui.screens.AchievementsScreen
 import com.duelcove.app.ui.screens.AdminScreen
 import com.duelcove.app.ui.screens.AuthFlowScreen
+import com.duelcove.app.ui.screens.FriendsScreen
 import com.duelcove.app.ui.screens.HomeScreen
 import com.duelcove.app.ui.screens.MatchRoomScreen
 import com.duelcove.app.ui.screens.NotificationsScreen
@@ -256,6 +257,7 @@ private fun MainScaffold(state: MainUiState, viewModel: MainViewModel) {
             composable("admin") { AdminScreen(state, viewModel, nav) }
             composable("achievements") { AchievementsScreen(state, nav) }
             composable("notifications") { NotificationsScreen(state, viewModel, nav) }
+            composable("friends") { FriendsScreen(state, viewModel, nav) }
             composable("stats") { StatsScreen(state, nav) }
         }
     }

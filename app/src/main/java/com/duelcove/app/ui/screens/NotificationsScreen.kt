@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +54,7 @@ import com.duelcove.app.ui.theme.DcTextMute
 @Composable
 fun NotificationsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostController) {
     val notifications = state.snapshot.notifications
+    LaunchedEffect(Unit) { viewModel.refreshOnline() }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 32.dp)
@@ -73,7 +75,7 @@ fun NotificationsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHo
         if (notifications.isNotEmpty() && state.unreadNotifications > 0) {
             item {
                 DcSecondaryButton(
-                    text = "Отметить все прочитанными",
+                    text = "Прочитать все",
                     icon = Icons.Rounded.DoneAll,
                     onClick = { viewModel.markAllNotificationsRead() },
                     modifier = Modifier
@@ -87,7 +89,7 @@ fun NotificationsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHo
                 EmptyState(
                     icon = Icons.Rounded.Notifications,
                     title = "Уведомлений нет",
-                    text = "Здесь появятся новости о турнирах, матчах и достижениях."
+                    text = "Здесь появятся заявки в друзья, новости о турнирах, матчах и достижениях."
                 )
             }
         } else {
@@ -142,7 +144,7 @@ private fun NotificationCard(notification: NotificationEntity, onClick: () -> Un
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = DateFormat.timeAgo(notification.createdAt),
+                        text = DateFormat.dateTime(notification.createdAt),
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextMute
                     )

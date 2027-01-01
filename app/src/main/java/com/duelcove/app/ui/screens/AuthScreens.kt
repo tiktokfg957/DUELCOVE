@@ -1,5 +1,8 @@
 package com.duelcove.app.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,23 +54,34 @@ import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
 import com.duelcove.app.ui.theme.DcAmber
 import com.duelcove.app.ui.theme.DcBg
-import com.duelcove.app.ui.theme.DcGreen
 import com.duelcove.app.ui.theme.DcRed
-import com.duelcove.app.ui.theme.DcSurface
 import com.duelcove.app.ui.theme.DcSurfaceHigh
 import com.duelcove.app.ui.theme.DcText
 import com.duelcove.app.ui.theme.DcTextDim
 import com.duelcove.app.ui.theme.DcTextMute
 
+private const val SUPPORT_URL = "https://t.me/DUELCOVE"
+
+/** Открывает техническую поддержку: Telegram, если установлен, иначе браузер. */
+private fun openSupport(context: Context) {
+    val uri = Uri.parse(SUPPORT_URL)
+    val telegram = Intent(Intent.ACTION_VIEW, uri).apply { setPackage("org.telegram.messenger") }
+    val openedTelegram = runCatching { context.startActivity(telegram); true }.getOrDefault(false)
+    if (openedTelegram) return
+    val browser = Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+    val openedBrowser = runCatching { context.startActivity(browser); true }.getOrDefault(false)
+    if (!openedBrowser) {
+        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://web.telegram.org/k/"))
+            .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { context.startActivity(web) }
+    }
+}
+
 @Composable
 fun AuthFlowScreen(state: MainUiState, viewModel: MainViewModel) {
-    when (val screen = state.authScreen) {
+    when (state.authScreen) {
         AuthScreen.Login -> LoginScreen(state, viewModel)
         AuthScreen.Register -> RegisterScreen(state, viewModel)
-        is AuthScreen.Otp -> OtpScreen(screen, state, viewModel)
-        AuthScreen.Forgot -> ForgotScreen(state, viewModel)
-        is AuthScreen.ResetCode -> ResetCodeScreen(screen, state, viewModel)
-        AuthScreen.ResetDone -> ResetDoneScreen(state, viewModel)
         AuthScreen.AdminLogin -> AdminLoginScreen(state, viewModel)
     }
 }
@@ -114,7 +131,7 @@ private fun AuthShell(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Версия 0.3.1 • DUELCOVE",
+            "Версия 0.4.0 • DUELCOVE",
             style = MaterialTheme.typography.bodySmall,
             color = DcTextMute
         )
@@ -125,15 +142,19 @@ private fun AuthShell(
 @Composable
 private fun AuthMessageBox(message: String?, busy: Boolean) {
     if (message.isNullOrBlank() && !busy) return
+    val positive = message?.contains("отправлен", true) == true ||
+        message?.contains("принята", true) == true ||
+        message?.contains("изменён", true) == true ||
+        message?.contains("обновлён", true) == true
     Spacer(Modifier.height(10.dp))
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (message?.contains("отправлен", true) == true || message?.contains("изменён", true) == true || message?.contains("обновлён", true) == true) Color(0x1435D07F) else Color(0x16FF3142))
+            .background(if (positive) Color(0x1435D07F) else Color(0x16FF3142))
             .border(
                 1.dp,
-                if (message?.contains("отправлен", true) == true || message?.contains("изменён", true) == true) Color(0x3335D07F) else Color(0x33FF3142),
+                if (positive) Color(0x3335D07F) else Color(0x33FF3142),
                 RoundedCornerShape(12.dp)
             )
             .padding(horizontal = 12.dp, vertical = 9.dp)
@@ -179,7 +200,8 @@ private fun RememberRow(checked: Boolean, onChange: (Boolean) -> Unit) {
         Column {
             Text("Запомнить меня", style = MaterialTheme.typography.bodyMedium, color = DcText)
             Text(
-                "Сессия сохранится на устройстве. Пароль не сохраняется.",
+                if (checked) "Сессия сохранится в защищённом хранилище устройства. Пароль не сохраняется."
+                else "Вход действует до полного закрытия приложения. Пароль не сохраняется.",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute
             )
@@ -189,6 +211,7 @@ private fun RememberRow(checked: Boolean, onChange: (Boolean) -> Unit) {
 
 @Composable
 private fun LoginScreen(state: MainUiState, viewModel: MainViewModel) {
+    val context = LocalContext.current
     var nickname by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var remember by remember { mutableStateOf(true) }
@@ -220,19 +243,17 @@ private fun LoginScreen(state: MainUiState, viewModel: MainViewModel) {
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(10.dp))
+        DcSecondaryButton(
+            text = "Техническая поддержка",
+            icon = Icons.Rounded.SupportAgent,
+            onClick = { openSupport(context) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = "Забыл пароль?",
-                style = MaterialTheme.typography.labelMedium,
-                color = DcRed,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { viewModel.openAuthScreen(AuthScreen.Forgot) }
-                    .padding(6.dp)
-            )
             Text(
                 text = "Создать аккаунт",
                 style = MaterialTheme.typography.labelMedium,
@@ -270,69 +291,73 @@ private fun LoginScreen(state: MainUiState, viewModel: MainViewModel) {
 private fun RegisterScreen(state: MainUiState, viewModel: MainViewModel) {
     var nickname by remember { mutableStateOf("") }
     var playerId by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordRepeat by remember { mutableStateOf("") }
     var remember by remember { mutableStateOf(true) }
-    var localError by remember { mutableStateOf<String?>(null) }
+    var nickError by remember { mutableStateOf<String?>(null) }
+    var idError by remember { mutableStateOf<String?>(null) }
+    var passError by remember { mutableStateOf<String?>(null) }
+    var repeatError by remember { mutableStateOf<String?>(null) }
 
     AuthShell(
         title = "Регистрация",
-        subtitle = "Создайте аккаунт DUELCOVE. Google OAuth не используется."
+        subtitle = "Создайте аккаунт по игровому нику, Standoff 2 ID и паролю. Почта не нужна."
     ) {
         DcTextField(
             value = nickname,
-            onValueChange = { nickname = it; localError = null },
-            label = "Игровой ник",
+            onValueChange = { nickname = it; nickError = null },
+            label = "Игровой никнейм",
             placeholder = "3–20 символов",
-            error = localError?.takeIf { it.contains("ник", true) }
+            error = nickError
         )
         Spacer(Modifier.height(10.dp))
         DcTextField(
             value = playerId,
-            onValueChange = { playerId = it; localError = null },
-            label = "ID игрока Standoff 2",
+            onValueChange = { playerId = it; idError = null },
+            label = "Standoff 2 ID",
             placeholder = "Например, 1234567890",
-            error = localError?.takeIf { it.contains("ID", true) || it.contains("ID игрока", true) }
-        )
-        Spacer(Modifier.height(10.dp))
-        DcTextField(
-            value = email,
-            onValueChange = { email = it; localError = null },
-            label = "Электронная почта",
-            placeholder = "player@example.com",
-            error = localError?.takeIf { it.contains("почт", true) }
+            error = idError
         )
         Spacer(Modifier.height(10.dp))
         DcTextField(
             value = password,
-            onValueChange = { password = it; localError = null },
+            onValueChange = { password = it; passError = null; repeatError = null },
             label = "Пароль",
             placeholder = "Минимум 8 символов, буквы и цифры",
             password = true,
-            error = localError?.takeIf { it.contains("Пароль", true) }
+            error = passError
+        )
+        Spacer(Modifier.height(10.dp))
+        DcTextField(
+            value = passwordRepeat,
+            onValueChange = { passwordRepeat = it; repeatError = null },
+            label = "Повтор пароля",
+            password = true,
+            error = repeatError
         )
         Spacer(Modifier.height(6.dp))
         RememberRow(checked = remember, onChange = { remember = it })
         Text(
-            "ID Standoff 2 указывается вами и не проверяется через игру. DUELCOVE не запрашивает данные аккаунта Standoff 2.",
+            "Standoff 2 ID указывается вами и не проверяется через игру. DUELCOVE не запрашивает данные аккаунта Standoff 2.",
             style = MaterialTheme.typography.bodySmall,
             color = DcTextMute
         )
-        AuthMessageBox(state.authMessage ?: localError, state.authBusy)
+        AuthMessageBox(state.authMessage, state.authBusy)
         Spacer(Modifier.height(14.dp))
         DcPrimaryButton(
-            text = "Подтвердить регистрацию",
+            text = "Зарегистрироваться",
             enabled = !state.authBusy,
             onClick = {
-                val err = Validation.nicknameError(nickname)
-                    ?: Validation.playerIdError(playerId)
-                    ?: Validation.emailError(email)
-                    ?: Validation.passwordError(password)
-                if (err != null) {
-                    localError = err
-                } else {
-                    localError = null
-                    viewModel.submitRegistration(nickname, playerId, email, password, remember)
+                val nErr = Validation.nicknameError(nickname)
+                val iErr = Validation.playerIdError(playerId)
+                val pErr = Validation.passwordError(password)
+                val rErr = Validation.passwordRepeatError(password, passwordRepeat)
+                nickError = nErr
+                idError = iErr
+                passError = pErr
+                repeatError = rErr
+                if (nErr == null && iErr == null && pErr == null && rErr == null) {
+                    viewModel.submitRegistration(nickname, playerId, password, passwordRepeat, remember)
                 }
             },
             modifier = Modifier.fillMaxWidth()
@@ -340,178 +365,6 @@ private fun RegisterScreen(state: MainUiState, viewModel: MainViewModel) {
         Spacer(Modifier.height(10.dp))
         DcSecondaryButton(
             text = "У меня уже есть аккаунт",
-            onClick = { viewModel.backToLogin() },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun OtpScreen(screen: AuthScreen.Otp, state: MainUiState, viewModel: MainViewModel) {
-    var code by remember { mutableStateOf("") }
-    AuthShell(
-        title = "Подтверждение почты",
-        subtitle = "Регистрация почти завершена."
-    ) {
-        Text(
-            text = "Код подтверждения отправлен на ${screen.maskedEmail}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = DcText
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Введите 6-значный код из письма. Код действует 10 минут. Профиль станет активен только после подтверждения.",
-            style = MaterialTheme.typography.bodySmall,
-            color = DcTextMute
-        )
-        Spacer(Modifier.height(12.dp))
-        DcTextField(
-            value = code,
-            onValueChange = { code = it.filter { ch -> ch.isDigit() }.take(6) },
-            label = "Код подтверждения",
-            placeholder = "000000"
-        )
-        AuthMessageBox(state.authMessage, state.authBusy)
-        Spacer(Modifier.height(14.dp))
-        DcPrimaryButton(
-            text = "Подтвердить код",
-            enabled = !state.authBusy && code.length == 6,
-            onClick = { viewModel.verifyEmailCode(code) },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        DcSecondaryButton(
-            text = "Отправить код повторно",
-            enabled = !state.authBusy,
-            onClick = { viewModel.resendEmailCode() },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        DcSecondaryButton(
-            text = "Назад к регистрации",
-            onClick = { viewModel.backToRegister() },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun ForgotScreen(state: MainUiState, viewModel: MainViewModel) {
-    var email by remember { mutableStateOf("") }
-    var localError by remember { mutableStateOf<String?>(null) }
-    AuthShell(
-        title = "Восстановление пароля",
-        subtitle = "Укажите почту аккаунта — отправим код восстановления."
-    ) {
-        DcTextField(
-            value = email,
-            onValueChange = { email = it; localError = null },
-            label = "Электронная почта",
-            placeholder = "player@example.com",
-            error = localError
-        )
-        AuthMessageBox(state.authMessage, state.authBusy)
-        Spacer(Modifier.height(14.dp))
-        DcPrimaryButton(
-            text = "Отправить код",
-            enabled = !state.authBusy,
-            onClick = {
-                val err = Validation.emailError(email)
-                if (err != null) localError = err
-                else {
-                    localError = null
-                    viewModel.requestPasswordReset(email)
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        DcSecondaryButton(
-            text = "Назад к входу",
-            onClick = { viewModel.backToLogin() },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun ResetCodeScreen(screen: AuthScreen.ResetCode, state: MainUiState, viewModel: MainViewModel) {
-    var code by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordRepeat by remember { mutableStateOf("") }
-    var localError by remember { mutableStateOf<String?>(null) }
-    AuthShell(
-        title = "Новый пароль",
-        subtitle = "Письмо отправлено на ${screen.maskedEmail}."
-    ) {
-        DcTextField(
-            value = code,
-            onValueChange = { code = it.filter { ch -> ch.isDigit() }.take(6) },
-            label = "Код из письма",
-            placeholder = "000000"
-        )
-        Spacer(Modifier.height(10.dp))
-        DcTextField(
-            value = password,
-            onValueChange = { password = it; localError = null },
-            label = "Новый пароль",
-            placeholder = "Минимум 8 символов, буквы и цифры",
-            password = true
-        )
-        Spacer(Modifier.height(10.dp))
-        DcTextField(
-            value = passwordRepeat,
-            onValueChange = { passwordRepeat = it; localError = null },
-            label = "Повторите пароль",
-            password = true,
-            error = localError
-        )
-        AuthMessageBox(state.authMessage, state.authBusy)
-        Spacer(Modifier.height(14.dp))
-        DcPrimaryButton(
-            text = "Сменить пароль",
-            enabled = !state.authBusy && code.length == 6,
-            onClick = {
-                val err = Validation.passwordError(password)
-                    ?: if (password != passwordRepeat) "Пароли не совпадают" else null
-                if (err != null) localError = err
-                else {
-                    localError = null
-                    viewModel.confirmPasswordReset(code, password)
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        DcSecondaryButton(
-            text = "Отправить код повторно",
-            enabled = !state.authBusy,
-            onClick = { viewModel.resendResetCode() },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        DcSecondaryButton(
-            text = "Назад к входу",
-            onClick = { viewModel.backToLogin() },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun ResetDoneScreen(state: MainUiState, viewModel: MainViewModel) {
-    AuthShell(
-        title = "Пароль изменён",
-        subtitle = "Теперь войдите в DUELCOVE с новым паролем."
-    ) {
-        Text(
-            text = state.authMessage ?: "Пароль успешно изменён.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = DcGreen
-        )
-        Spacer(Modifier.height(14.dp))
-        DcPrimaryButton(
-            text = "Войти",
             onClick = { viewModel.backToLogin() },
             modifier = Modifier.fillMaxWidth()
         )

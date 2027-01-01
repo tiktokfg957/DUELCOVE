@@ -12,6 +12,9 @@ import com.duelcove.app.data.db.VetoSessionEntity
 import com.duelcove.app.domain.AchievementInput
 import com.duelcove.app.domain.AchievementProgress
 import com.duelcove.app.domain.Achievements
+import com.duelcove.app.domain.FriendRequest
+import com.duelcove.app.domain.FriendSearchResult
+import com.duelcove.app.domain.FriendUser
 import com.duelcove.app.domain.MatchOutcome
 import com.duelcove.app.domain.StatsCalculator
 import com.duelcove.app.domain.TournamentStage
@@ -66,6 +69,14 @@ data class MainUiState(
     val authMessage: String? get() = snapshot.authMessage
     val authBusy: Boolean get() = snapshot.authBusy
     val message: String? get() = snapshot.message
+    val friends: List<FriendUser> get() = snapshot.friends
+    val friendRequestsIncoming: List<FriendRequest> get() = snapshot.friendRequestsIncoming
+    val friendRequestsOutgoing: List<FriendRequest> get() = snapshot.friendRequestsOutgoing
+    val friendSearch: FriendSearchResult? get() = snapshot.friendSearch
+    val friendSearching: Boolean get() = snapshot.friendSearching
+    val friendsBusy: Boolean get() = snapshot.friendsBusy
+    val friendsMessage: String? get() = snapshot.friendsMessage
+    val incomingFriendRequestCount: Int get() = snapshot.friendRequestsIncoming.size
 }
 
 /** Преобразует сохранённые данные в состояние интерфейса. Чистая функция. */
