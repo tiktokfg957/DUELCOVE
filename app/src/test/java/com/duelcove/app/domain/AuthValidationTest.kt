@@ -34,6 +34,16 @@ class AuthValidationTest {
     }
 
     @Test
+    fun otpCode_requiresSixDigits() {
+        assertNull(Validation.otpCodeError("123456"))
+        assertNull(Validation.otpCodeError(" 654321 "))
+        assertNotNull(Validation.otpCodeError(""))
+        assertNotNull(Validation.otpCodeError("12345"))
+        assertNotNull(Validation.otpCodeError("1234567"))
+        assertNotNull(Validation.otpCodeError("12a456"))
+    }
+
+    @Test
     fun adminName_rules() {
         assertNull(Validation.adminNameError("Owner"))
         assertNull(Validation.adminNameError("Duelcove_Admin"))

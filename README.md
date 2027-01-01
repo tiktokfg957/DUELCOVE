@@ -2,7 +2,7 @@
 
 **DUELCOVE** — Android-приложение для организации любительских командных турниров Standoff 2 5 на 5: квалификация, основной турнир, матч-комнаты, чат командиров, Ban/Pick карт, выбор создателя лобби, подтверждение результатов и административная панель.
 
-- Версия: `0.3.0` (versionCode 3)
+- Версия: `0.3.1` (versionCode 4)
 - Платформа: Android 8.0+ (minSdk 26, targetSdk 34)
 - Язык интерфейса: русский
 - Стек: Kotlin, Jetpack Compose, Material 3, Room, DataStore, Navigation Compose, OkHttp
@@ -51,9 +51,9 @@ Workflow `.github/workflows/android.yml` запускается при push в `
 
 1. Тесты и lint: `./gradlew testDebugUnitTest lintDebug`
 2. Сборка: `./gradlew assembleDebug assembleRelease`
-3. APK складываются в артефакт `DUELCOVE-0.2.0-apk`:
-   - `DUELCOVE-0.2.0-debug.apk` (debug-подпись)
-   - `DUELCOVE-0.2.0.apk` (release, постоянная release-подпись)
+3. APK складываются в артефакт `DUELCOVE-0.3.1-apk`:
+   - `DUELCOVE-0.3.1-debug.apk` (debug-подпись)
+   - `DUELCOVE-0.3.1.apk` (release, постоянная release-подпись)
 4. Подпись release APK проверяется `apksigner verify --print-certs`.
 5. При push тега `v*` создаётся GitHub Release с этими APK.
 
@@ -73,7 +73,9 @@ Workflow `.github/workflows/android.yml` запускается при push в `
 3. Создайте единственного владельца в SQL Editor:
    `select public.dc_setup_admin('Имя администратора', 'почта владельца', 'надёжный пароль');`
    Функция доступна только роли `service_role`, повторный вызов отклоняется.
-4. В Supabase Dashboard → Authentication → Email Templates задайте шаблоны подтверждения и восстановления с кодом `{{ .Token }}` (6 цифр), чтобы письмо содержало код, а не только ссылку. Для надёжной доставки и снятия лимита писем подключите собственный SMTP (Project Settings → Auth → SMTP).
+4. В Supabase Dashboard → Authentication → SMTP Settings подключите собственный SMTP (или перейдите на платный план). Без этого бесплатный проект, созданный после 03.06.2026, не даёт менять шаблоны писем на встроенной почте, а лимит встроенной почты — 2 письма в час.
+5. В Supabase Dashboard → Authentication → Email Templates замените **Confirm sign up** и **Reset password** на шаблоны с `{{ .Token }}` и без ссылок: готовые тексты лежат в [`supabase/templates/confirmation.html`](supabase/templates/confirmation.html) и [`supabase/templates/recovery.html`](supabase/templates/recovery.html). Темы: `DUELCOVE: код подтверждения` и `DUELCOVE: восстановление пароля`. В Email Templates не должно оставаться `{{ .ConfirmationURL }}` и адресов `localhost`.
+6. В Authentication → URL Configuration `Site URL` уже не содержит `localhost`; указан существующий адрес страницы проекта `https://github.com/tiktokfg957/DUELCOVE`. Список Redirect URLs пуст: OTP-подтверждение и восстановление не используют ссылки и переходы в браузер. Глубокие ссылки (deep links) в приложении не настроены и не требуются.
 
 ### Постоянная подпись Release
 
@@ -86,7 +88,7 @@ Workflow `.github/workflows/android.yml` запускается при push в `
 | `ANDROID_KEY_ALIAS` | `duelcove` |
 | `ANDROID_KEY_PASSWORD` | пароль ключа |
 
-Workflow декодирует keystore во временный файл `RUNNER_TEMP`, собирает release APK с этой подписью и удаляет временные файлы вместе с runner. Без этих секретов шаг сборки release завершается ошибкой: debug-ключ для release не используется. Ключ подписи версии 0.3.0 — тот же, что в 0.1.0 и 0.2.0.
+Workflow декодирует keystore во временный файл `RUNNER_TEMP`, собирает release APK с этой подписью и удаляет временные файлы вместе с runner. Без этих секретов шаг сборки release завершается ошибкой: debug-ключ для release не используется. Ключ подписи версии 0.3.1 — тот же, что в 0.1.0, 0.2.0 и 0.3.0.
 
 Локальная сборка release: создайте `signing/keystore.properties` (папка в `.gitignore`) с полями `storeFile`, `storePassword`, `keyAlias`, `keyPassword` или задайте переменные окружения `DUELCOVE_KEYSTORE_FILE`, `DUELCOVE_KEYSTORE_PASSWORD`, `DUELCOVE_KEY_ALIAS`, `DUELCOVE_KEY_PASSWORD`.
 
@@ -102,10 +104,10 @@ Workflow декодирует keystore во временный файл `RUNNER_
 # APK: app/build/outputs/apk/release/app-release.apk
 ```
 
-## Известные ограничения 0.3.0
+## Известные ограничения 0.3.1
 
 - Онлайн-режим требует выполненного `supabase/schema.sql`, развёрнутой Edge Function `dc-auth`, созданного владельца через `dc_setup_admin` и передачи URL и anon-ключа в сборку. Без этого приложение честно работает в локальном режиме.
-- Шаблоны писем Supabase по умолчанию содержат ссылку, а не 6-значный код. Пока владелец не заменит шаблоны подтверждения и восстановления на `{{ .Token }}` в Dashboard, письмо не покажет код для ввода в приложении. Встроенная почта Supabase имеет жёсткий лимит писем; для реальной нагрузки нужен свой SMTP.
+- В живом проекте Supabase на момент сборки 0.3.1 ещё действуют стандартные шаблоны Supabase со ссылкой `{{ .ConfirmationURL }}`, а собственный SMTP не подключён. Пока владелец не подключит SMTP и не заменит шаблоны подтверждения и восстановления на `{{ .Token }}` по инструкции из [`docs/ONLINE_BACKEND.md`](docs/ONLINE_BACKEND.md), письмо не содержит 6-значный код. Встроенная почта Supabase ограничена 2 письмами в час; для повторной отправки через 60 секунд и реальной нагрузки нужен свой SMTP.
 - Синхронизация — опрос `dc_snapshot` примерно раз в 3 секунды, без WebSocket и push-уведомлений. Уведомления внутренние.
 - Проверка на двух физических устройствах не выполнялась.
 - Нет официальной интеграции со Standoff 2: игровой ID, готовность, создание лобби и результаты подтверждаются командами и администратором вручную.

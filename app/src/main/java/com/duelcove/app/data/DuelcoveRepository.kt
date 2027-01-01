@@ -501,13 +501,15 @@ class DuelcoveRepository(
     suspend fun verifyEmailCode(code: String) {
         val pending = authUi.value.screen as? AuthScreen.Otp ?: return
         if (authUi.value.busy) return
-        if (code.trim().length < 4) {
-            updateAuth { it.copy(message = "Введите код подтверждения из письма") }
+        val codeError = Validation.otpCodeError(code)
+        if (codeError != null) {
+            updateAuth { it.copy(message = codeError) }
             return
         }
         updateAuth { it.copy(busy = true, message = null) }
         try {
-            val authSession = online.verifyOtp("signup", pending.email, code)
+            // type=email принимает код из письма подтверждения регистрации.
+            val authSession = online.verifyOtp("email", pending.email, code)
             completeRegistration(authSession, pending.nickname, pending.playerId, pending.remember)
         } catch (e: Exception) {
             updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось подтвердить код") }
@@ -601,12 +603,32 @@ class DuelcoveRepository(
         }
     }
 
+    suspend fun resendResetCode() {
+        val pending = authUi.value.screen as? AuthScreen.ResetCode ?: return
+        val elapsed = System.currentTimeMillis() - lastOtpSentAt
+        if (elapsed < 60_000L) {
+            val wait = ((60_000L - elapsed) / 1000L).coerceAtLeast(1L)
+            updateAuth { it.copy(message = "Повторная отправка возможна через $wait с") }
+            return
+        }
+        if (authUi.value.busy) return
+        updateAuth { it.copy(busy = true, message = null) }
+        try {
+            online.invokeAuth("recover", JSONObject().put("email", pending.email))
+            lastOtpSentAt = System.currentTimeMillis()
+            updateAuth { it.copy(busy = false, message = "Код отправлен повторно на ${pending.maskedEmail}") }
+        } catch (e: Exception) {
+            updateAuth { it.copy(busy = false, message = e.message ?: "Не удалось отправить код повторно") }
+        }
+    }
+
     suspend fun confirmPasswordReset(code: String, newPassword: String) {
         val pending = authUi.value.screen as? AuthScreen.ResetCode ?: return
         if (authUi.value.busy) return
         val passErr = Validation.passwordError(newPassword)
         if (passErr != null) { updateAuth { it.copy(message = passErr) }; return }
-        if (code.trim().length < 4) { updateAuth { it.copy(message = "Введите код из письма") }; return }
+        val codeError = Validation.otpCodeError(code)
+        if (codeError != null) { updateAuth { it.copy(message = codeError) }; return }
         updateAuth { it.copy(busy = true, message = null) }
         try {
             val recoverySession = online.verifyOtp("recovery", pending.email, code)

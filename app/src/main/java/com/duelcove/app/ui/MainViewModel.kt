@@ -57,6 +57,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repository.requestPasswordReset(email) }
     }
 
+    fun resendResetCode() {
+        viewModelScope.launch { repository.resendResetCode() }
+    }
+
     fun confirmPasswordReset(code: String, newPassword: String) {
         viewModelScope.launch { repository.confirmPasswordReset(code, newPassword) }
     }

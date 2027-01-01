@@ -83,6 +83,8 @@ class SupabaseService(private val config: SupabaseConfig) {
                 "Эта электронная почта уже зарегистрирована. Войдите или восстановите пароль."
             lower.contains("password should be") || lower.contains("password is too") ->
                 "Пароль слишком простой: минимум 8 символов, буквы и цифры"
+            lower.contains("expired") && lower.contains("invalid") ->
+                "Неверный или просроченный код. Запросите новый код."
             lower.contains("expired") -> "Код подтверждения просрочен. Запросите новый код."
             lower.contains("invalid") && (lower.contains("token") || lower.contains("otp") || lower.contains("code")) ->
                 "Неверный код подтверждения"

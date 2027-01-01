@@ -82,6 +82,7 @@ object Validation {
         if (raw.trim().length > 240) "Описание слишком длинное: максимум 240 символов" else null
 
     const val PASSWORD_MIN = 8
+    const val OTP_LENGTH = 6
     private val emailRegex = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
 
     fun emailError(raw: String): String? {
@@ -101,6 +102,16 @@ object Validation {
             raw.length > 72 -> "Пароль слишком длинный: максимум 72 символа"
             raw.none { it.isLetter() } -> "Пароль должен содержать хотя бы одну букву"
             raw.none { it.isDigit() } -> "Пароль должен содержать хотя бы одну цифру"
+            else -> null
+        }
+    }
+
+    /** Проверка шестизначного кода из письма Supabase Auth. */
+    fun otpCodeError(raw: String): String? {
+        val v = raw.trim()
+        return when {
+            v.isEmpty() -> "Введите код из письма"
+            v.length != OTP_LENGTH || v.any { !it.isDigit() } -> "Введите 6-значный код из письма"
             else -> null
         }
     }

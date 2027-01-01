@@ -210,7 +210,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                 MenuRow(
                     icon = Icons.Rounded.Info,
                     title = "О приложении",
-                    subtitle = "DUELCOVE 0.3.0",
+                    subtitle = "DUELCOVE 0.3.1",
                     showDivider = false,
                     onClick = { showAbout = true }
                 )
@@ -237,7 +237,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
 
         item {
             Text(
-                text = "DUELCOVE 0.3.0 • командные турниры Standoff 2",
+                text = "DUELCOVE 0.3.1 • командные турниры Standoff 2",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -446,7 +446,7 @@ private fun AboutDialog(onlineConfigured: Boolean, onDismiss: () -> Unit) {
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Версия 0.3.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
+                Text("Версия 0.3.1", style = MaterialTheme.typography.titleSmall, color = DcRed)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "DUELCOVE — платформа организации командных турниров Standoff 2 5 на 5: квалификация с отдельной сеткой и сроком 1–5 дней, основной турнир, матч-комнаты, чат командиров, Ban/Pick карт, выбор создателя лобби, подтверждение результатов и административная панель. Участие бесплатное, без взносов и денежных призов.",

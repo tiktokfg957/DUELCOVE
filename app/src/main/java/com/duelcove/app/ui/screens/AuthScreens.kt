@@ -114,7 +114,7 @@ private fun AuthShell(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Версия 0.3.0 • DUELCOVE",
+            "Версия 0.3.1 • DUELCOVE",
             style = MaterialTheme.typography.bodySmall,
             color = DcTextMute
         )
@@ -367,7 +367,7 @@ private fun OtpScreen(screen: AuthScreen.Otp, state: MainUiState, viewModel: Mai
         Spacer(Modifier.height(12.dp))
         DcTextField(
             value = code,
-            onValueChange = { code = it.filter { ch -> ch.isDigit() }.take(8) },
+            onValueChange = { code = it.filter { ch -> ch.isDigit() }.take(6) },
             label = "Код подтверждения",
             placeholder = "000000"
         )
@@ -375,7 +375,7 @@ private fun OtpScreen(screen: AuthScreen.Otp, state: MainUiState, viewModel: Mai
         Spacer(Modifier.height(14.dp))
         DcPrimaryButton(
             text = "Подтвердить код",
-            enabled = !state.authBusy && code.isNotBlank(),
+            enabled = !state.authBusy && code.length == 6,
             onClick = { viewModel.verifyEmailCode(code) },
             modifier = Modifier.fillMaxWidth()
         )
@@ -446,7 +446,7 @@ private fun ResetCodeScreen(screen: AuthScreen.ResetCode, state: MainUiState, vi
     ) {
         DcTextField(
             value = code,
-            onValueChange = { code = it.filter { ch -> ch.isDigit() }.take(8) },
+            onValueChange = { code = it.filter { ch -> ch.isDigit() }.take(6) },
             label = "Код из письма",
             placeholder = "000000"
         )
@@ -470,7 +470,7 @@ private fun ResetCodeScreen(screen: AuthScreen.ResetCode, state: MainUiState, vi
         Spacer(Modifier.height(14.dp))
         DcPrimaryButton(
             text = "Сменить пароль",
-            enabled = !state.authBusy,
+            enabled = !state.authBusy && code.length == 6,
             onClick = {
                 val err = Validation.passwordError(password)
                     ?: if (password != passwordRepeat) "Пароли не совпадают" else null
@@ -480,6 +480,13 @@ private fun ResetCodeScreen(screen: AuthScreen.ResetCode, state: MainUiState, vi
                     viewModel.confirmPasswordReset(code, password)
                 }
             },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        DcSecondaryButton(
+            text = "Отправить код повторно",
+            enabled = !state.authBusy,
+            onClick = { viewModel.resendResetCode() },
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(8.dp))

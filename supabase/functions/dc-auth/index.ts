@@ -160,6 +160,9 @@ async function handleRecover(body: Record<string, unknown>): Promise<Response> {
   if (res.status === 429) {
     return json({ error: "Слишком много запросов. Повторите позже." }, 429);
   }
+  if (!res.ok) {
+    return json({ error: "Не удалось отправить письмо. Попробуйте позже." }, 502);
+  }
   // Одинаковый ответ скрывает, зарегистрирована ли почта.
   return json({ ok: true });
 }
