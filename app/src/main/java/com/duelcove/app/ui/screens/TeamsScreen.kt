@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import com.duelcove.app.domain.TeamRules
 import com.duelcove.app.domain.Validation
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcHeader
@@ -65,10 +66,11 @@ import com.duelcove.app.ui.theme.DcTextMute
 @Composable
 fun TeamsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostController) {
     var showCreate by remember { mutableStateOf(false) }
-    val teams = state.snapshot.teams.sortedWith(
+    val teams = state.activeTeams.sortedWith(
         compareByDescending<com.duelcove.app.data.db.TeamEntity> { state.myMemberships.any { m -> m.teamId == it.id } }
             .thenByDescending { it.wins }
     )
+    val currentTeam = state.myTeams.firstOrNull()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -86,11 +88,36 @@ fun TeamsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }
+        if (currentTeam != null) {
+            item {
+                DcCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    color = DcSurfaceHigh
+                ) {
+                    Text(
+                        text = TeamRules.ALREADY_IN_TEAM,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = com.duelcove.app.ui.theme.DcAmber
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Ваша команда: «${currentTeam.name}».",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DcTextDim
+                    )
+                }
+            }
+        }
         item {
             DcPrimaryButton(
                 text = "Создать команду",
                 icon = Icons.Rounded.Add,
-                onClick = { showCreate = true },
+                onClick = {
+                    if (TeamRules.canCreateTeam(currentTeam?.id)) showCreate = true
+                    else viewModel.showMessage(TeamRules.ALREADY_IN_TEAM)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 8.dp)

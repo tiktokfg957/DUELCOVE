@@ -240,4 +240,13 @@ interface MatchRoomDao {
 
     @Query("DELETE FROM admin_tickets")
     suspend fun deleteAllTickets()
+
+    @Query("SELECT * FROM ticket_messages ORDER BY createdAt ASC, id ASC")
+    fun observeTicketMessages(): Flow<List<TicketMessageEntity>>
+
+    @Insert
+    suspend fun insertTicketMessage(message: TicketMessageEntity): Long
+
+    @Query("DELETE FROM ticket_messages")
+    suspend fun deleteAllTicketMessages()
 }

@@ -190,7 +190,7 @@ private fun HomeContent(state: MainUiState, nav: NavHostController) {
 
         item {
             Text(
-                text = if (state.onlineConfigured) "DUELCOVE 0.4.0 • данные синхронизируются с сервером" else "DUELCOVE 0.4.0 • локальный режим: данные только на этом устройстве",
+                text = if (state.onlineConfigured) "DUELCOVE 0.5.0 • данные синхронизируются с сервером" else "DUELCOVE 0.5.0 • локальный режим: данные только на этом устройстве",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,

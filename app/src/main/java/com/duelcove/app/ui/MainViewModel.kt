@@ -98,12 +98,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repository.clearAuthMessage()
     }
 
+    fun showMessage(text: String) {
+        repository.showUserMessage(text)
+    }
+
     fun adminSetPaused(tournamentId: Long, paused: Boolean, reason: String) {
         viewModelScope.launch { repository.adminSetPaused(tournamentId, paused, reason) }
     }
 
-    fun adminBlockUser(userId: String, reason: String) {
-        viewModelScope.launch { repository.adminBlockUser(userId, reason) }
+    fun adminBlockUser(userId: String, reason: String, durationDays: Int = 0) {
+        viewModelScope.launch { repository.adminBlockUser(userId, reason, durationDays) }
+    }
+
+    fun adminCancelTournament(tournamentId: Long) {
+        viewModelScope.launch { repository.adminCancelTournament(tournamentId) }
+    }
+
+    fun adminChangePassword(currentPassword: String, newPassword: String, repeat: String) {
+        viewModelScope.launch { repository.adminChangePassword(currentPassword, newPassword, repeat) }
+    }
+
+    // Поддержка
+    fun createSupportTicket(subject: String, text: String) {
+        viewModelScope.launch { repository.createSupportTicket(subject, text) }
+    }
+
+    fun sendTicketMessage(ticketId: Long, text: String) {
+        viewModelScope.launch { repository.sendTicketMessage(ticketId, text) }
+    }
+
+    fun setTicketStatus(ticketId: Long, status: com.duelcove.app.domain.TicketStatus) {
+        viewModelScope.launch { repository.setTicketStatus(ticketId, status) }
+    }
+
+    fun markTicketRead(ticketId: Long) {
+        viewModelScope.launch { repository.markTicketRead(ticketId) }
     }
 
     fun adminUnblockUser(userId: String) {
@@ -125,6 +154,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun leaveTeam(teamId: Long) {
         viewModelScope.launch { repository.leaveTeam(teamId) }
+    }
+
+    fun deleteTeam(teamId: Long) {
+        viewModelScope.launch { repository.deleteTeam(teamId) }
+    }
+
+    fun transferCaptain(teamId: Long, newCaptainUserId: String) {
+        viewModelScope.launch { repository.transferCaptain(teamId, newCaptainUserId) }
     }
 
     fun addTeamMember(teamId: Long, name: String, playerId: String) {

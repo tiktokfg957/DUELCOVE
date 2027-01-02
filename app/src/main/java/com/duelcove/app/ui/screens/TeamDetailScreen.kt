@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.duelcove.app.domain.StatsCalculator
+import com.duelcove.app.domain.TeamRules
 import com.duelcove.app.domain.Validation
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcHeader
@@ -80,6 +81,10 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
     }
 
     var showAddMember by remember { mutableStateOf(false) }
+    var showLeaveConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showTransfer by remember { mutableStateOf(false) }
+    val currentTeamId = state.myMemberships.firstOrNull()?.teamId
     val members = state.membersOf(teamId).sortedWith(compareByDescending<com.duelcove.app.data.db.TeamMemberEntity> { it.isCaptain }.thenBy { it.id })
     val myMember = members.firstOrNull { it.isUser }
     val isMember = myMember != null
@@ -191,12 +196,12 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                     Spacer(Modifier.height(10.dp))
                     DcSecondaryButton(
                         text = "Покинуть команду",
-                        onClick = { viewModel.leaveTeam(team.id) },
+                        onClick = { showLeaveConfirm = true },
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else if (isCaptain) {
                     Text(
-                        text = "Вы капитан этой команды. Добавьте 5 игроков в состав и зарегистрируйте команду на турнир в разделе «Турниры».",
+                        text = "Вы капитан этой команды. Капитан не может просто покинуть команду: удалите её или передайте капитанство участнику. Пока команда не удалена или капитанство не передано, создать вторую команду нельзя.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DcTextDim
                     )
@@ -208,18 +213,36 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                         enabled = members.size < 5,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    val transferCandidates = members.filter { it.userId.isNotBlank() && !it.isCaptain }
+                    if (transferCandidates.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        DcSecondaryButton(
+                            text = "Передать капитанство",
+                            onClick = { showTransfer = true },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    DcSecondaryButton(
+                        text = "Удалить команду",
+                        onClick = { showDeleteConfirm = true },
+                        contentColor = DcRed,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 } else {
+                    val inAnotherTeam = currentTeamId != null && currentTeamId != team.id
                     Text(
-                        text = "Вступите в команду, чтобы играть за неё на турнирах 5 на 5.",
+                        text = if (inAnotherTeam) TeamRules.ALREADY_IN_TEAM
+                        else "Вступите в команду, чтобы играть за неё на турнирах 5 на 5.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = DcTextDim
+                        color = if (inAnotherTeam) DcAmber else DcTextDim
                     )
                     Spacer(Modifier.height(10.dp))
                     DcPrimaryButton(
                         text = "Вступить в команду",
                         icon = Icons.Rounded.Add,
                         onClick = { viewModel.joinTeam(team.id) },
-                        enabled = members.size < 5,
+                        enabled = members.size < 5 && !inAnotherTeam,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -325,6 +348,69 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                 viewModel.addTeamMember(team.id, name, playerId)
                 showAddMember = false
             }
+        )
+    }
+    if (showLeaveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLeaveConfirm = false },
+            containerColor = com.duelcove.app.ui.theme.DcSurface,
+            title = { Text("Покинуть команду?", style = MaterialTheme.typography.titleLarge, color = DcText) },
+            text = { Text("Вы выйдете из состава команды «${team.name}» и сможете вступить в другую команду.", style = MaterialTheme.typography.bodySmall, color = DcTextDim) },
+            confirmButton = {
+                DcPrimaryButton(text = "Покинуть", onClick = {
+                    viewModel.leaveTeam(team.id)
+                    showLeaveConfirm = false
+                })
+            },
+            dismissButton = { DcSecondaryButton(text = "Отмена", onClick = { showLeaveConfirm = false }) }
+        )
+    }
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = com.duelcove.app.ui.theme.DcSurface,
+            title = { Text("Удалить команду?", style = MaterialTheme.typography.titleLarge, color = DcText) },
+            text = {
+                Text(
+                    "Команда «${team.name}» будет удалена. Все участники освободятся от членства и получат уведомление. История матчей, турниров и результатов сохранится.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextDim
+                )
+            },
+            confirmButton = {
+                DcPrimaryButton(text = "Удалить команду", onClick = {
+                    viewModel.deleteTeam(team.id)
+                    showDeleteConfirm = false
+                    nav.popBackStack()
+                })
+            },
+            dismissButton = { DcSecondaryButton(text = "Отмена", onClick = { showDeleteConfirm = false }) }
+        )
+    }
+    if (showTransfer) {
+        val candidates = members.filter { it.userId.isNotBlank() && !it.isCaptain }
+        AlertDialog(
+            onDismissRequest = { showTransfer = false },
+            containerColor = com.duelcove.app.ui.theme.DcSurface,
+            title = { Text("Передать капитанство", style = MaterialTheme.typography.titleLarge, color = DcText) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Выберите участника команды. После передачи вы станете обычным участником.", style = MaterialTheme.typography.bodySmall, color = DcTextDim)
+                    Spacer(Modifier.height(10.dp))
+                    candidates.forEach { candidate ->
+                        DcSecondaryButton(
+                            text = "${candidate.name} • ${candidate.playerId}",
+                            onClick = {
+                                viewModel.transferCaptain(team.id, candidate.userId)
+                                showTransfer = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            },
+            confirmButton = { DcSecondaryButton(text = "Закрыть", onClick = { showTransfer = false }) }
         )
     }
 }

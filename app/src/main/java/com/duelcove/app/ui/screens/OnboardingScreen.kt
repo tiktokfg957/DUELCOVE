@@ -141,7 +141,7 @@ fun OnboardingScreen(onSubmit: (String, String, Boolean) -> Unit) {
 
         Spacer(Modifier.height(18.dp))
         Text(
-            "Версия 0.4.0 • DUELCOVE",
+            "Версия 0.5.0 • DUELCOVE",
             style = MaterialTheme.typography.bodySmall,
             color = DcTextMute
         )

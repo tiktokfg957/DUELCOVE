@@ -1,4 +1,4 @@
-// DUELCOVE · Edge Function dc-auth · версия 0.4.0
+// DUELCOVE · Edge Function dc-auth · версия 0.5.0
 // Серверная авторизация: регистрация по игровому нику, Standoff 2 ID и паролю,
 // вход по нику и паролю, отдельный вход администратора DUELCOVE и безопасное
 // изменение профиля. Почта создаётся только как внутренний идентификатор
@@ -219,7 +219,13 @@ async function handleLogin(body: Record<string, unknown>): Promise<Response> {
   if (!lookup?.user_id) return json({ error: "Неверный игровой ник или пароль" }, 401);
   if (lookup.is_blocked) {
     const reason = cleanText(lookup.blocked_reason, 300) || "нарушение правил";
-    return json({ error: `Аккаунт заблокирован: ${reason}` }, 403);
+    const until = Number(lookup.blocked_until ?? 0);
+    let term = "";
+    if (until > 0) {
+      const dt = new Date(until);
+      term = ` до ${dt.toLocaleDateString("ru-RU")} ${dt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
+    }
+    return json({ error: `Аккаунт заблокирован${term}: ${reason}` }, 403);
   }
   const email = await getEmailByUserId(lookup.user_id);
   if (!email) return json({ error: "Неверный игровой ник или пароль" }, 401);
@@ -316,6 +322,39 @@ async function handleUpdateProfile(req: Request, body: Record<string, unknown>):
   });
 }
 
+async function handleAdminChangePassword(req: Request, body: Record<string, unknown>): Promise<Response> {
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const token = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  if (!token) return json({ error: "Требуется авторизация" }, 401);
+  const userRes = await anonFetch("/auth/v1/user", { headers: { Authorization: `Bearer ${token}` } });
+  if (!userRes.ok) return json({ error: "Сессия истекла. Войдите снова." }, 401);
+  const user = await userRes.json().catch(() => ({}));
+  const userId = typeof user?.id === "string" ? user.id : "";
+  if (!userId) return json({ error: "Требуется авторизация" }, 401);
+  const adminRes = await serviceFetch(`/rest/v1/dc_admin_account?select=admin_user_id&admin_user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+  const adminRows = await adminRes.json().catch(() => []);
+  if (!adminRes.ok || !Array.isArray(adminRows) || adminRows.length === 0) {
+    return json({ error: "Только владелец DUELCOVE может изменить пароль администратора" }, 403);
+  }
+  const currentPassword = typeof body.current_password === "string" ? body.current_password : "";
+  const newPassword = typeof body.new_password === "string" ? body.new_password : "";
+  const newPasswordRepeat = typeof body.new_password_repeat === "string" ? body.new_password_repeat : "";
+  if (!currentPassword) return json({ error: "Введите текущий пароль" }, 400);
+  const pwdProblem = passwordProblem(newPassword);
+  if (pwdProblem) return json({ error: pwdProblem }, 400);
+  if (newPassword !== newPasswordRepeat) return json({ error: "Пароли не совпадают" }, 400);
+  const email = await getEmailByUserId(userId);
+  if (!email) return json({ error: "Учётная запись владельца не найдена" }, 404);
+  const verify = await verifyPassword(email, currentPassword);
+  if (!verify.ok || verify.data.user.id !== userId) return json({ error: "Неверный текущий пароль" }, 401);
+  const updateRes = await serviceFetch(`/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ password: newPassword }),
+  });
+  if (!updateRes.ok) return json({ error: "Не удалось изменить пароль. Повторите попытку." }, 500);
+  return json({ ok: true });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Метод не поддерживается" }, 405);
@@ -339,8 +378,10 @@ Deno.serve(async (req: Request) => {
         return await handleAdminLogin(body);
       case "update_profile":
         return await handleUpdateProfile(req, body);
+      case "admin_change_password":
+        return await handleAdminChangePassword(req, body);
       case "health":
-        return json({ ok: true, service: "duelcove-auth", version: "0.4.0" });
+        return json({ ok: true, service: "duelcove-auth", version: "0.5.0" });
       default:
         return json({ error: "Неизвестное действие" }, 400);
     }

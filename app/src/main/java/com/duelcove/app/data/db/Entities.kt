@@ -96,7 +96,9 @@ data class TeamEntity(
     val wins: Int = 0,
     val matches: Int = 0,
     val captainUserId: String = "",
-    val ownerUserId: String = ""
+    val ownerUserId: String = "",
+    val isDeleted: Boolean = false,
+    val deletedAt: Long = 0
 )
 
 @Entity(tableName = "team_members", indices = [Index("teamId")])
@@ -179,7 +181,7 @@ data class MatchMessageEntity(
     val createdAt: Long
 )
 
-/** Обращение к администратору из матч-комнаты. */
+/** Обращение к администратору (поддержка): заголовок переписки. */
 @Entity(tableName = "admin_tickets", indices = [Index("tournamentId")])
 data class AdminTicketEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -191,5 +193,22 @@ data class AdminTicketEntity(
     val status: String = "OPEN",
     val adminReply: String = "",
     val createdAt: Long,
-    val resolvedAt: Long = 0
+    val resolvedAt: Long = 0,
+    val subject: String = "",
+    val createdByUserId: String = "",
+    val updatedAt: Long = 0,
+    val lastMessageAt: Long = 0
+)
+
+/** Сообщение переписки в обращении поддержки. */
+@Entity(tableName = "ticket_messages", indices = [Index("ticketId")])
+data class TicketMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ticketId: Long,
+    val senderRole: String = "USER",
+    val senderUserId: String = "",
+    val senderName: String = "",
+    val text: String,
+    val createdAt: Long,
+    val isRead: Boolean = false
 )

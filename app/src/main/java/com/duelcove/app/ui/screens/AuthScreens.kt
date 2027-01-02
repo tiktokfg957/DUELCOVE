@@ -131,7 +131,7 @@ private fun AuthShell(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Версия 0.4.0 • DUELCOVE",
+            "Версия 0.5.0 • DUELCOVE",
             style = MaterialTheme.typography.bodySmall,
             color = DcTextMute
         )

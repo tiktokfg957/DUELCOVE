@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MilitaryTech
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -260,6 +261,7 @@ fun StatusChip(status: TournamentStatus, modifier: Modifier = Modifier) {
         TournamentStatus.QUALIFICATION_FINISHED -> Color(0x26FFB224) to DcAmber
         TournamentStatus.MAIN -> Color(0x26FF3142) to DcRed
         TournamentStatus.FINISHED -> Color(0x2698A1B3) to DcTextDim
+        TournamentStatus.CANCELLED -> Color(0x26FF3142) to DcRed
     }
     Box(
         modifier = modifier
@@ -556,6 +558,11 @@ fun notificationIcon(type: String): ImageVector = when (type) {
     NotificationType.FRIEND_REQUEST.name,
     NotificationType.FRIEND_ACCEPTED.name,
     NotificationType.FRIEND_DECLINED.name -> Icons.Rounded.PersonAdd
+    NotificationType.SUPPORT_NEW.name,
+    NotificationType.SUPPORT_REPLY.name,
+    NotificationType.SUPPORT_STATUS.name -> Icons.Rounded.SupportAgent
+    NotificationType.ACCOUNT_BLOCKED.name,
+    NotificationType.ACCOUNT_UNBLOCKED.name -> Icons.Rounded.Shield
     else -> Icons.Rounded.Shield
 }
 

@@ -20,9 +20,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VetoSessionEntity::class,
         VetoActionEntity::class,
         MatchMessageEntity::class,
-        AdminTicketEntity::class
+        AdminTicketEntity::class,
+        TicketMessageEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -212,9 +213,36 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Миграция 4 → 5: поддержка-чат, тема обращения, автор, архив команд.
+         * Локальный кэш сохраняется; серверные данные обновляются из Supabase.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE teams ADD COLUMN isDeleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE teams ADD COLUMN deletedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE admin_tickets ADD COLUMN subject TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE admin_tickets ADD COLUMN createdByUserId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE admin_tickets ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE admin_tickets ADD COLUMN lastMessageAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `ticket_messages` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`ticketId` INTEGER NOT NULL, " +
+                        "`senderRole` TEXT NOT NULL, " +
+                        "`senderUserId` TEXT NOT NULL, " +
+                        "`senderName` TEXT NOT NULL, " +
+                        "`text` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`isRead` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ticket_messages_ticketId` ON `ticket_messages` (`ticketId`)")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "duelcove.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

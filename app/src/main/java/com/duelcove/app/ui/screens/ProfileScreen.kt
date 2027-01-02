@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -75,8 +74,6 @@ import com.duelcove.app.ui.theme.DcTextMute
 fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostController) {
     val profile = state.profile ?: return
     var showEdit by remember { mutableStateOf(false) }
-    var showAbout by remember { mutableStateOf(false) }
-    var showTicket by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -115,6 +112,13 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                             text = "ID игрока: ${profile.playerId}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = DcTextDim
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = profile.statikCode.ifBlank { "STATIK#—" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DcRed,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                         )
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -210,16 +214,10 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                 )
                 MenuRow(
                     icon = Icons.Rounded.SupportAgent,
-                    title = "Обращение к администратору",
-                    subtitle = "Вопрос, жалоба или спорная ситуация",
-                    onClick = { showTicket = true }
-                )
-                MenuRow(
-                    icon = Icons.Rounded.Info,
-                    title = "О приложении",
-                    subtitle = "DUELCOVE 0.4.0",
+                    title = "Поддержка",
+                    subtitle = if (state.userSupportUnread > 0) "Новых ответов: ${state.userSupportUnread}" else "Мои обращения и связь с администрацией",
                     showDivider = false,
-                    onClick = { showAbout = true }
+                    onClick = { nav.navigate("support") }
                 )
             }
         }
@@ -244,7 +242,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
 
         item {
             Text(
-                text = "DUELCOVE 0.4.0 • командные турниры Standoff 2",
+                text = "DUELCOVE 0.5.0 • командные турниры Standoff 2",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -266,18 +264,6 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                 showEdit = false
             }
         )
-    }
-    if (showTicket) {
-        GeneralTicketDialog(
-            onDismiss = { showTicket = false },
-            onConfirm = { text ->
-                viewModel.sendGeneralTicket(text)
-                showTicket = false
-            }
-        )
-    }
-    if (showAbout) {
-        AboutDialog(onlineConfigured = state.onlineConfigured, onDismiss = { showAbout = false })
     }
 }
 
@@ -404,79 +390,6 @@ private fun EditProfileDialog(
         },
         dismissButton = {
             DcSecondaryButton(text = "Отмена", onClick = onDismiss)
-        }
-    )
-}
-
-@Composable
-private fun GeneralTicketDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DcSurface,
-        title = { Text("Обращение к администратору", style = MaterialTheme.typography.titleLarge, color = DcText) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "Опишите вопрос, жалобу или спорную ситуацию. Ответ придёт в уведомления.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DcTextDim
-                )
-                Spacer(Modifier.height(10.dp))
-                DcTextField(
-                    value = text,
-                    onValueChange = { text = it.take(500) },
-                    label = "Текст обращения",
-                    singleLine = false,
-                    minLines = 3
-                )
-            }
-        },
-        confirmButton = {
-            DcPrimaryButton(
-                text = "Отправить",
-                enabled = text.trim().length >= 5,
-                onClick = { onConfirm(text.trim()) }
-            )
-        },
-        dismissButton = { DcSecondaryButton(text = "Отмена", onClick = onDismiss) }
-    )
-}
-
-@Composable
-private fun AboutDialog(onlineConfigured: Boolean, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DcSurface,
-        title = {
-            Text("О DUELCOVE", style = MaterialTheme.typography.titleLarge, color = DcText)
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Версия 0.4.0", style = MaterialTheme.typography.titleSmall, color = DcRed)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "DUELCOVE — платформа организации командных турниров Standoff 2 5 на 5: квалификация с отдельной сеткой и сроком 1–5 дней, основной турнир, матч-комнаты, чат командиров, Ban/Pick карт, выбор создателя лобби, подтверждение результатов и административная панель. Участие бесплатное, без взносов и денежных призов.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DcTextDim
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = if (onlineConfigured) "Онлайн-режим: регистрация и вход по игровому нику и паролю (без почты), друзья, заявки, уведомления, команды, турниры, матч-комнаты, чат, Ban/Pick, результаты и обращения синхронизируются через Supabase. Отдельный вход администратора. Room — локальный кэш. Матчи проводятся вручную в Standoff 2." else "Локальный режим: сервер не настроен (нет ключей Supabase в сборке). Турниры, чат и результаты хранятся только на этом устройстве и не видны другим игрокам. Это не онлайн-синхронизация.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DcTextDim
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "DUELCOVE не запускает Standoff 2, не добавляет игроков в друзья и не создаёт игровое лобби. Игровые ID вводятся вручную и не подтверждаются официальной интеграцией. Уведомления внутренние, push-уведомления не отправляются.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DcTextDim
-                )
-
-            }
-        },
-        confirmButton = {
-            DcPrimaryButton(text = "Понятно", onClick = onDismiss)
         }
     )
 }

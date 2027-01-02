@@ -551,13 +551,13 @@ fun MatchRoomScreen(
                 if (existingTicket != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (existingTicket.status == TicketStatus.RESOLVED.name) {
-                            "Последнее обращение рассмотрено. Ответ: ${existingTicket.adminReply.ifBlank { "—" }}"
+                        text = if (TicketStatus.parse(existingTicket.status) == TicketStatus.CLOSED) {
+                            "Последнее обращение закрыто. Ответ: ${existingTicket.adminReply.ifBlank { "—" }}"
                         } else {
-                            "Последнее обращение: «${existingTicket.text}» — ожидает администратора."
+                            "Последнее обращение: «${existingTicket.text}» — статус: «${TicketStatus.parse(existingTicket.status).label}»."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (existingTicket.status == TicketStatus.RESOLVED.name) DcGreen else DcAmber
+                        color = if (TicketStatus.parse(existingTicket.status) == TicketStatus.CLOSED) DcGreen else DcAmber
                     )
                 }
             }

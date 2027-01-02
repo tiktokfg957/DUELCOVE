@@ -1,6 +1,6 @@
 # DUELCOVE — онлайн-бэкенд (Supabase)
 
-DUELCOVE 0.4.0 умеет работать в двух режимах:
+DUELCOVE 0.5.0 умеет работать в двух режимах:
 
 - **Локальный режим** — ключи Supabase не заданы в сборке. Всё хранится только на устройстве (Room + DataStore), интерфейс честно пишет «локальный режим».
 - **Онлайн-режим** — в сборку переданы `DUELCOVE_SUPABASE_URL` и `DUELCOVE_SUPABASE_ANON_KEY`. Аккаунты (регистрация и вход по игровому нику и паролю, без почты), профили, друзья, заявки, уведомления, команды, турниры, квалификация, сетки, матч-комнаты, готовность, Ban/Pick, чат, результаты, споры, обращения и действия администратора синхронизируются через Supabase. Room остаётся локальным кэшем.
@@ -12,14 +12,14 @@ DUELCOVE 0.4.0 умеет работать в двух режимах:
 1. Создайте проект в [Supabase](https://supabase.com) (уже создан: `https://bilzxrdsecqjvkpjqlnx.supabase.co`).
 2. В **SQL Editor** выполните файл [`supabase/schema.sql`](../supabase/schema.sql) целиком (скрипт идемпотентный, существующие данные не удаляет). Он создаёт таблицы `dc_*` (включая `dc_friend_requests` и `dc_friendships`), RLS-политики, RPC-функции `dc_*`, триггер результата матча, журнал, уведомления, настройку владельца, Storage-бакет `match-proofs` и добавляет `dc_notifications` и `dc_friend_requests` в публикацию `supabase_realtime`.
 3. Разверните Edge Function `dc-auth` из [`supabase/functions/dc-auth/index.ts`](../supabase/functions/dc-auth/index.ts). Секрет `SUPABASE_SERVICE_ROLE_KEY` подставляет сама платформа Supabase; в приложение и GitHub он не попадает.
-4. В **Authentication → Providers** оставьте включённым **Email** (пароль). Google и анонимный вход не нужны. Почта в интерфейсе DUELCOVE не используется: Supabase Auth хранит внутренний адрес вида `player-<uuid>@id.duelcove.app` и bcrypt-хеш пароля. Письма не отправляются, поэтому SMTP и шаблоны писем для 0.4.0 не требуются.
+4. В **Authentication → Providers** оставьте включённым **Email** (пароль). Google и анонимный вход не нужны. Почта в интерфейсе DUELCOVE не используется: Supabase Auth хранит внутренний адрес вида `player-<uuid>@id.duelcove.app` и bcrypt-хеш пароля. Письма не отправляются, поэтому SMTP и шаблоны писем для 0.5.0 не требуются.
 5. В **Project Settings → API** скопируйте Project URL и публичный anon-ключ и передайте в сборку:
    - **GitHub Actions**: секреты репозитория `DUELCOVE_SUPABASE_URL` и `DUELCOVE_SUPABASE_ANON_KEY`.
    - **Локально**: `online.properties` (см. `online.properties.example`) или переменные окружения.
 
 `service_role`-ключ в приложение, GitHub-секреты и репозиторий передавать нельзя: он используется только внутри Edge Function на сервере Supabase.
 
-## Аккаунты, регистрация и вход (0.4.0)
+## Аккаунты, регистрация и вход (0.5.0)
 
 - **Регистрация без почты:** экран регистрации принимает игровой никнейм, Standoff 2 ID, пароль, повтор пароля и галочку «Запомнить меня». Edge Function `dc-auth` (`action=register`) проверяет:
   - ник: 3–20 символов, буквы, цифры, дефис, подчёркивание;
@@ -72,7 +72,7 @@ DUELCOVE 0.4.0 умеет работать в двух режимах:
 
 `dc_notifications` и `dc_friend_requests` добавлены в публикацию `supabase_realtime`. Приложение открывает WebSocket-подписку Supabase Realtime с access-токеном пользователя: RLS применяется и к событиям Realtime. При событии выполняется синхронизация `dc_snapshot`. Если WebSocket недоступен, работает резервный опрос раз в 3 секунды.
 
-## Проверка онлайн-системы (0.4.0)
+## Проверка онлайн-системы (0.5.0)
 
 Проверки выполнены против живого проекта Supabase с использованием публичного anon-ключа и трёх независимых авторизованных сессий (без физических устройств):
 
@@ -102,3 +102,13 @@ DUELCOVE 0.4.0 умеет работать в двух режимах:
 - `dc_process_deadlines` переводит просроченные матчи квалификации в «Не сыгран» / «На рассмотрении администратора».
 - Скриншоты результата загружаются в публичный Storage-бакет `match-proofs`.
 - Триггер `dc_matches_after_result_trg` после подтверждённого результата обновляет статистику команд, передаёт победителя в следующий раунд, автоматически завершает квалификацию (или основной турнир и назначает чемпиона).
+
+
+## Обновление 0.5.0
+
+1. Примените миграцию `supabase/migrations/20270101000000_duelcove_050.sql` (или обновлённый `supabase/schema.sql`). Она идемпотентна и не удаляет существующие данные.
+2. Разверните Edge Function `dc-auth` из `supabase/functions/dc-auth/index.ts` (версия 0.5.0: `admin_change_password`, учёт срока блокировки).
+3. Владелец создаётся доверенно один раз: `select public.dc_setup_admin('Имя', 'email', 'пароль');` под `service_role`. Пароль можно сменить в админ-панели в разделе «Настройки».
+4. Новые RPC: `dc_support_ticket_create`, `dc_support_ticket_message`, `dc_support_ticket_read`, `dc_admin_ticket_status`, `dc_admin_block_user(uuid,text,int)`, `dc_admin_unblock_user`, `dc_create_team`, `dc_join_team`, `dc_leave_team`, `dc_remove_member`, `dc_team_delete`, `dc_team_transfer_captain`, `dc_cancel_tournament`. Все проверяют права и блокировку на сервере.
+5. Новые уведомления: `SUPPORT_NEW`, `SUPPORT_REPLY`, `SUPPORT_STATUS`, `TEAM_MEMBER_LEFT`, `TEAM_DELETED`, `TEAM_CAPTAIN`, `TEAM_REMOVED`, `ACCOUNT_BLOCKED`, `ACCOUNT_UNBLOCKED`.
+6. STATIK хранится в `dc_profiles.statik` (bigint, sequence `dc_statik_seq`), отображение — `public.dc_statik_code(bigint)`.

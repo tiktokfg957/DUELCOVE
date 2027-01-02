@@ -18,6 +18,7 @@ import com.duelcove.app.data.db.ParticipantEntity
 import com.duelcove.app.data.db.TeamDao
 import com.duelcove.app.data.db.TeamEntity
 import com.duelcove.app.data.db.TeamMemberEntity
+import com.duelcove.app.data.db.TicketMessageEntity
 import com.duelcove.app.data.db.TournamentDao
 import com.duelcove.app.data.db.TournamentEntity
 import com.duelcove.app.data.db.UserMatchEntity
@@ -50,6 +51,8 @@ import com.duelcove.app.domain.NotificationType
 import com.duelcove.app.domain.ParticipantStatus
 import com.duelcove.app.domain.ResultRule
 import com.duelcove.app.domain.StatsCalculator
+import com.duelcove.app.domain.SupportRules
+import com.duelcove.app.domain.TeamRules
 import com.duelcove.app.domain.TicketStatus
 import com.duelcove.app.domain.TournamentStage
 import com.duelcove.app.domain.TournamentStatus
@@ -79,16 +82,29 @@ import java.util.UUID
 import kotlin.random.Random
 
 /** Полное состояние приложения для интерфейса (локальный кэш Room + состояние онлайна). */
-data class AdminUserTeam(val id: Long, val name: String, val wins: Int, val matches: Int)
+data class AdminUserTeam(val id: Long, val name: String, val wins: Int, val matches: Int, val isDeleted: Boolean = false)
+
+data class AdminBanEntry(
+    val id: Long,
+    val reason: String,
+    val bannedAt: Long,
+    val expiresAt: Long,
+    val liftedAt: Long,
+    val adminName: String
+)
 
 data class AdminUserInfo(
     val userId: String,
+    val statik: Long = 0,
+    val statikCode: String = "",
     val nickname: String,
     val playerId: String,
     val createdAt: Long,
     val isBlocked: Boolean,
     val blockedReason: String,
-    val teams: List<AdminUserTeam>
+    val blockedUntil: Long = 0,
+    val teams: List<AdminUserTeam>,
+    val bans: List<AdminBanEntry> = emptyList()
 )
 
 data class AdminLogEntry(
@@ -157,6 +173,7 @@ data class AppSnapshot(
     val vetoActions: List<VetoActionEntity> = emptyList(),
     val matchMessages: List<MatchMessageEntity> = emptyList(),
     val tickets: List<AdminTicketEntity> = emptyList(),
+    val ticketMessages: List<TicketMessageEntity> = emptyList(),
     val online: OnlineState = OnlineState(),
     val serverIsAdmin: Boolean = false,
     val adminName: String = "",
@@ -190,7 +207,8 @@ private data class RoomPart(
     val sessions: List<VetoSessionEntity>,
     val actions: List<VetoActionEntity>,
     val messages: List<MatchMessageEntity>,
-    val tickets: List<AdminTicketEntity>
+    val tickets: List<AdminTicketEntity>,
+    val ticketMessages: List<TicketMessageEntity>
 )
 
 private data class QuadUi(
@@ -286,9 +304,10 @@ class DuelcoveRepository(
         vetoDao.observeSessions(),
         vetoDao.observeActions(),
         matchRoomDao.observeMessages(),
-        matchRoomDao.observeTickets()
-    ) { sessions, actions, messages, tickets ->
-        RoomPart(sessions, actions, messages, tickets)
+        matchRoomDao.observeTickets(),
+        matchRoomDao.observeTicketMessages()
+    ) { sessions, actions, messages, tickets, ticketMessages ->
+        RoomPart(sessions, actions, messages, tickets, ticketMessages)
     }
 
     val snapshot: Flow<AppSnapshot> = combine(
@@ -327,6 +346,7 @@ class DuelcoveRepository(
             vetoActions = room.actions,
             matchMessages = room.messages,
             tickets = room.tickets,
+            ticketMessages = room.ticketMessages,
             online = onlineState,
             serverIsAdmin = if (online.configured) adm.isAdmin else core.profile?.isAdmin == true,
             adminName = adm.adminName,
@@ -421,6 +441,11 @@ class DuelcoveRepository(
 
     fun clearAuthMessage() {
         updateAuth { it.copy(message = null, userMessage = null) }
+    }
+
+    /** Показать пользователю информационное сообщение (например, правило команд). */
+    fun showUserMessage(text: String) {
+        updateAuth { it.copy(userMessage = text) }
     }
 
     /** Регистрация без почты: ник, Standoff 2 ID, пароль и повтор. Все проверки на сервере. */
@@ -673,7 +698,8 @@ class DuelcoveRepository(
                     playerId = serverPlayer,
                     registeredAt = me.longVal("created_at", localProfile?.registeredAt ?: System.currentTimeMillis()),
                     userId = me.optString("user_id", localProfile?.userId ?: session?.userId.orEmpty()),
-                    isAdmin = false
+                    isAdmin = false,
+                    statikCode = me.str("statik_code").ifBlank { localProfile?.statikCode.orEmpty() }
                 )
                 if (serverProfile != localProfile) profileStore.save(serverProfile)
             }
@@ -688,6 +714,7 @@ class DuelcoveRepository(
         val teams = root.optJSONArray("teams") ?: JSONArray()
         val members = root.optJSONArray("team_members") ?: JSONArray()
         val tickets = root.optJSONArray("tickets") ?: JSONArray()
+        val ticketMessages = root.optJSONArray("ticket_messages") ?: JSONArray()
         val notifications = root.optJSONArray("notifications") ?: JSONArray()
 
         adminData.value = AdminData(
@@ -730,6 +757,9 @@ class DuelcoveRepository(
         val ticketEntities = (0 until tickets.length()).mapNotNull { i ->
             tickets.optJSONObject(i)?.let { parseTicket(it) }
         }
+        val ticketMessageEntities = (0 until ticketMessages.length()).mapNotNull { i ->
+            ticketMessages.optJSONObject(i)?.let { parseTicketMessage(it) }
+        }
         val notificationEntities = (0 until notifications.length()).mapNotNull { i ->
             val o = notifications.optJSONObject(i) ?: return@mapNotNull null
             NotificationEntity(
@@ -751,6 +781,7 @@ class DuelcoveRepository(
 
         db.withTransaction {
             matchRoomDao.deleteAllMessages()
+            matchRoomDao.deleteAllTicketMessages()
             matchRoomDao.deleteAllTickets()
             vetoDao.deleteAllActions()
             vetoDao.deleteAllSessions()
@@ -767,8 +798,9 @@ class DuelcoveRepository(
             if (matchEntities.isNotEmpty()) tournamentDao.insertMatches(matchEntities)
             sessionEntities.forEach { vetoDao.upsertSession(it) }
             actionEntities.forEach { vetoDao.insertAction(it) }
-            messageEntities.forEach { matchRoomDao.insertMessage(it) }
+            messageEntities.forEach {             matchRoomDao.insertMessage(it) }
             ticketEntities.forEach { matchRoomDao.insertTicket(it) }
+            ticketMessageEntities.forEach { matchRoomDao.insertTicketMessage(it) }
             notificationDao.deleteAll()
             notificationEntities.forEach { notificationDao.insert(it) }
         }
@@ -907,8 +939,17 @@ class DuelcoveRepository(
                 .put("p_emblem", emblem.coerceIn(0, 5))
                 .put("p_description", description.trim())
             val result = runOnlineRpc("dc_create_team", params)
-            if (result.isFailure) return null
+            if (result.isFailure) {
+                updateAuth { it.copy(userMessage = result.exceptionOrNull()?.message ?: "Не удалось создать команду") }
+                return null
+            }
+            updateAuth { it.copy(userMessage = "Команда создана") }
         } else {
+            val alreadyInTeam = teamDao.getMembers().any { it.userId == profile.userId }
+            if (!TeamRules.canCreateTeam(if (alreadyInTeam) 1L else null)) {
+                updateAuth { it.copy(userMessage = TeamRules.ALREADY_IN_TEAM) }
+                return null
+            }
             db.withTransaction {
                 teamDao.insert(
                     TeamEntity(
@@ -936,7 +977,8 @@ class DuelcoveRepository(
                     )
                 )
             }
-        }
+        updateAuth { it.copy(userMessage = "Команда создана") }
+    }
         notify(
             NotificationType.TEAM, "Команда создана",
             "Команда «$cleanName» [$cleanTag] готова к турнирам. Добавьте в состав ещё 4 игроков."
@@ -948,13 +990,25 @@ class DuelcoveRepository(
     suspend fun joinTeam(teamId: Long) {
         val profile = profileStore.profile.first() ?: return
         if (online.configured) {
-            runOnlineRpc("dc_join_team", JSONObject().put("p_team_id", teamId))
+            val result = runOnlineRpc("dc_join_team", JSONObject().put("p_team_id", teamId))
+            updateAuth {
+                it.copy(userMessage = if (result.isSuccess) "Вы вступили в команду"
+                    else (result.exceptionOrNull()?.message ?: "Не удалось вступить в команду"))
+            }
             return
         }
         val team = teamDao.getById(teamId) ?: return
         val members = teamDao.membersOf(teamId)
-        if (members.any { it.isUser || it.userId == profile.userId }) return
-        if (members.size >= GameFormat.FIVE_V_FIVE.teamSize) return
+        if (members.any { it.userId == profile.userId }) return
+        val currentMembership = teamDao.getMembers().firstOrNull { it.userId == profile.userId }
+        if (!TeamRules.canJoinTeam(currentMembership?.teamId, teamId)) {
+            updateAuth { it.copy(userMessage = TeamRules.ALREADY_IN_TEAM) }
+            return
+        }
+        if (members.size >= GameFormat.FIVE_V_FIVE.teamSize) {
+            updateAuth { it.copy(userMessage = "В составе уже 5 игроков") }
+            return
+        }
         teamDao.insertMember(
             TeamMemberEntity(
                 teamId = teamId,
@@ -965,6 +1019,7 @@ class DuelcoveRepository(
                 userId = profile.userId
             )
         )
+        updateAuth { it.copy(userMessage = "Вы вступили в команду") }
         notify(
             NotificationType.TEAM, "Вы вступили в команду",
             "Команда «${team.name}» теперь в вашем списке. Можно регистрироваться на турниры."
@@ -975,12 +1030,43 @@ class DuelcoveRepository(
     suspend fun leaveTeam(teamId: Long) {
         val profile = profileStore.profile.first() ?: return
         if (online.configured) {
-            runOnlineRpc("dc_leave_team", JSONObject().put("p_team_id", teamId))
+            val result = runOnlineRpc("dc_leave_team", JSONObject().put("p_team_id", teamId))
+            updateAuth {
+                it.copy(userMessage = if (result.isSuccess) "Вы покинули команду"
+                    else (result.exceptionOrNull()?.message ?: "Не удалось покинуть команду"))
+            }
             return
         }
         val member = teamDao.membersOf(teamId).firstOrNull { it.isUser || it.userId == profile.userId } ?: return
-        if (member.isCaptain) return
+        if (!TeamRules.canLeaveTeam(member.isCaptain)) {
+            updateAuth { it.copy(userMessage = TeamRules.CAPTAIN_CANNOT_LEAVE) }
+            return
+        }
         teamDao.deleteMember(member)
+        updateAuth { it.copy(userMessage = "Вы покинули команду") }
+    }
+
+    /** Капитан удаляет команду: участники освобождаются, история сохраняется. */
+    suspend fun deleteTeam(teamId: Long) {
+        if (!online.configured) return
+        val result = runOnlineRpc("dc_team_delete", JSONObject().put("p_team_id", teamId))
+        updateAuth {
+            it.copy(userMessage = if (result.isSuccess) "Команда удалена"
+                else (result.exceptionOrNull()?.message ?: "Не удалось удалить команду"))
+        }
+    }
+
+    /** Капитан передаёт капитанство участнику команды. */
+    suspend fun transferCaptain(teamId: Long, newCaptainUserId: String) {
+        if (!online.configured) return
+        val result = runOnlineRpc(
+            "dc_team_transfer_captain",
+            JSONObject().put("p_team_id", teamId).put("p_new_captain_user_id", newCaptainUserId)
+        )
+        updateAuth {
+            it.copy(userMessage = if (result.isSuccess) "Капитанство передано"
+                else (result.exceptionOrNull()?.message ?: "Не удалось передать капитанство"))
+        }
     }
 
     /** Капитан добавляет игрока в состав. */
@@ -991,7 +1077,9 @@ class DuelcoveRepository(
                 .put("p_team_id", teamId)
                 .put("p_name", name.trim())
                 .put("p_player_id", playerId.trim())
-            return runOnlineRpc("dc_add_member", params).isSuccess
+            val result = runOnlineRpc("dc_add_member", params)
+            if (result.isFailure) updateAuth { it.copy(userMessage = result.exceptionOrNull()?.message ?: "Не удалось добавить игрока") }
+            return result.isSuccess
         }
         val team = teamDao.getById(teamId) ?: return false
         if (!isCaptainOf(team, profile)) return false
@@ -1021,7 +1109,9 @@ class DuelcoveRepository(
     suspend fun removeTeamMember(memberId: Long): Boolean {
         val profile = profileStore.profile.first() ?: return false
         if (online.configured) {
-            return runOnlineRpc("dc_remove_member", JSONObject().put("p_member_id", memberId)).isSuccess
+            val result = runOnlineRpc("dc_remove_member", JSONObject().put("p_member_id", memberId))
+            if (result.isFailure) updateAuth { it.copy(userMessage = result.exceptionOrNull()?.message ?: "Не удалось удалить игрока") }
+            return result.isSuccess
         }
         val member = teamDao.getMemberById(memberId) ?: return false
         if (member.isCaptain) return false
@@ -2376,7 +2466,7 @@ class DuelcoveRepository(
         val ticket = matchRoomDao.observeTickets().first().firstOrNull { it.id == ticketId } ?: return false
         matchRoomDao.updateTicket(
             ticket.copy(
-                status = TicketStatus.RESOLVED.name,
+                status = TicketStatus.CLOSED.name,
                 adminReply = reply.trim().take(400),
                 resolvedAt = System.currentTimeMillis()
             )
@@ -2404,15 +2494,112 @@ class DuelcoveRepository(
         tournamentDao.update(t.copy(isPaused = paused, pausedReason = if (paused) clean else ""))
     }
 
-    suspend fun adminBlockUser(userId: String, reason: String) {
+    suspend fun adminBlockUser(userId: String, reason: String, durationDays: Int = 0) {
         val clean = reason.trim().take(300)
         val result = runOnlineRpc(
             "dc_admin_block_user",
-            JSONObject().put("p_user_id", userId).put("p_reason", clean)
+            JSONObject().put("p_user_id", userId).put("p_reason", clean).put("p_days", durationDays)
         )
         updateAuth {
             it.copy(userMessage = if (result.isSuccess) "Пользователь заблокирован" else (result.exceptionOrNull()?.message ?: "Не удалось заблокировать пользователя"))
         }
+    }
+
+    suspend fun adminCancelTournament(tournamentId: Long): Boolean {
+        if (online.configured) {
+            val result = runOnlineRpc("dc_cancel_tournament", JSONObject().put("p_id", tournamentId))
+            updateAuth {
+                it.copy(userMessage = if (result.isSuccess) "Турнир отменён"
+                    else (result.exceptionOrNull()?.message ?: "Не удалось отменить турнир"))
+            }
+            return result.isSuccess
+        }
+        val t = tournamentDao.getById(tournamentId) ?: return false
+        tournamentDao.update(t.copy(status = TournamentStatus.CANCELLED.name, isPaused = false, pausedReason = ""))
+        return true
+    }
+
+    suspend fun adminChangePassword(currentPassword: String, newPassword: String, repeat: String) {
+        if (online.configured) {
+            val s = ensureOnlineSession()
+            if (s == null || !s.isAdminSession) {
+                updateAuth { it.copy(userMessage = "Требуется вход администратора") }
+                return
+            }
+            val err = Validation.passwordError(newPassword) ?: Validation.passwordRepeatError(newPassword, repeat)
+            if (err != null) { updateAuth { it.copy(userMessage = err) }; return }
+            try {
+                online.invokeAuth(
+                    "admin_change_password",
+                    JSONObject()
+                        .put("current_password", currentPassword)
+                        .put("new_password", newPassword)
+                        .put("new_password_repeat", repeat),
+                    userToken = s.accessToken
+                )
+                updateAuth { it.copy(userMessage = "Пароль администратора изменён") }
+            } catch (e: Exception) {
+                updateAuth { it.copy(userMessage = e.message ?: "Не удалось изменить пароль") }
+            }
+            return
+        }
+        updateAuth { it.copy(userMessage = "Смена пароля доступна в онлайн-режиме") }
+    }
+
+    // ---------------------------------------------------------------- Поддержка
+
+    suspend fun createSupportTicket(subject: String, text: String): Boolean {
+        if (!online.configured) {
+            updateAuth { it.copy(userMessage = "Поддержка доступна в онлайн-режиме") }
+            return false
+        }
+        val cleanText = text.trim()
+        val cleanSubject = subject.trim()
+        val err = SupportRules.messageError(cleanText) ?: SupportRules.subjectError(cleanSubject)
+        if (err != null) { updateAuth { it.copy(userMessage = err) }; return false }
+        val result = runOnlineRpc(
+            "dc_support_ticket_create",
+            JSONObject().put("p_subject", cleanSubject).put("p_text", cleanText)
+        )
+        updateAuth {
+            it.copy(userMessage = if (result.isSuccess) "Обращение отправлено в поддержку"
+                else (result.exceptionOrNull()?.message ?: "Не удалось отправить обращение"))
+        }
+        return result.isSuccess
+    }
+
+    suspend fun sendTicketMessage(ticketId: Long, text: String): Boolean {
+        if (!online.configured) return false
+        val clean = text.trim()
+        val err = SupportRules.messageError(clean)
+        if (err != null) { updateAuth { it.copy(userMessage = err) }; return false }
+        val result = runOnlineRpc(
+            "dc_support_ticket_message",
+            JSONObject().put("p_ticket_id", ticketId).put("p_text", clean)
+        )
+        if (result.isFailure) {
+            updateAuth { it.copy(userMessage = result.exceptionOrNull()?.message ?: "Не удалось отправить сообщение") }
+        }
+        return result.isSuccess
+    }
+
+    suspend fun setTicketStatus(ticketId: Long, status: TicketStatus): Boolean {
+        if (!online.configured) return false
+        val result = runOnlineRpc(
+            "dc_admin_ticket_status",
+            JSONObject().put("p_ticket_id", ticketId).put("p_status", status.name)
+        )
+        updateAuth {
+            it.copy(userMessage = if (result.isSuccess) "Статус обращения: «${status.label}»"
+                else (result.exceptionOrNull()?.message ?: "Не удалось изменить статус"))
+        }
+        return result.isSuccess
+    }
+
+    /** Отмечает входящие сообщения обращения прочитанными (без показа сообщений об успехе). */
+    suspend fun markTicketRead(ticketId: Long) {
+        if (!online.configured || session == null) return
+        runCatching { runOnlineRpc("dc_support_ticket_read", JSONObject().put("p_ticket_id", ticketId), refresh = true) }
     }
 
     suspend fun adminUnblockUser(userId: String) {
@@ -2885,10 +3072,25 @@ private fun parseTicket(o: JSONObject): AdminTicketEntity = AdminTicketEntity(
     createdByTeamId = o.longVal("created_by_team_id"),
     createdByName = o.str("created_by_name"),
     text = o.str("text"),
-    status = o.str("status", TicketStatus.OPEN.name),
+    status = TicketStatus.parse(o.str("status", TicketStatus.OPEN.name)).name,
     adminReply = o.str("admin_reply"),
     createdAt = o.longVal("created_at"),
-    resolvedAt = o.longVal("resolved_at")
+    resolvedAt = o.longVal("resolved_at"),
+    subject = o.str("subject"),
+    createdByUserId = o.str("created_by_user_id"),
+    updatedAt = o.longVal("updated_at"),
+    lastMessageAt = o.longVal("last_message_at")
+)
+
+private fun parseTicketMessage(o: JSONObject): TicketMessageEntity = TicketMessageEntity(
+    id = o.longVal("id"),
+    ticketId = o.longVal("ticket_id"),
+    senderRole = o.str("sender_role", "USER"),
+    senderUserId = o.str("sender_user_id"),
+    senderName = o.str("sender_name"),
+    text = o.str("text"),
+    createdAt = o.longVal("created_at"),
+    isRead = o.optBoolean("is_read", false)
 )
 
 private fun parseTeam(o: JSONObject): TeamEntity = TeamEntity(
@@ -2904,7 +3106,9 @@ private fun parseTeam(o: JSONObject): TeamEntity = TeamEntity(
     wins = o.intVal("wins"),
     matches = o.intVal("matches"),
     captainUserId = o.str("captain_user_id"),
-    ownerUserId = o.str("owner_user_id")
+    ownerUserId = o.str("owner_user_id"),
+    isDeleted = o.optBoolean("is_deleted", false),
+    deletedAt = o.longVal("deleted_at")
 )
 
 private fun parseMember(o: JSONObject, currentUserId: String): TeamMemberEntity {
@@ -2965,17 +3169,35 @@ private fun parseAdminUsers(array: JSONArray?): List<AdminUserInfo> {
                 id = t.longVal("id"),
                 name = t.str("name"),
                 wins = t.intVal("wins"),
-                matches = t.intVal("matches")
+                matches = t.intVal("matches"),
+                isDeleted = t.optBoolean("is_deleted", false)
+            )
+        }
+        val bansArray = o.optJSONArray("bans") ?: JSONArray()
+        val bans = ArrayList<AdminBanEntry>()
+        for (j in 0 until bansArray.length()) {
+            val b = bansArray.optJSONObject(j) ?: continue
+            bans += AdminBanEntry(
+                id = b.longVal("id"),
+                reason = b.str("reason"),
+                bannedAt = b.longVal("banned_at"),
+                expiresAt = b.longVal("expires_at"),
+                liftedAt = b.longVal("lifted_at"),
+                adminName = b.str("admin_name")
             )
         }
         result += AdminUserInfo(
             userId = o.str("user_id"),
+            statik = o.longVal("statik"),
+            statikCode = o.str("statik_code"),
             nickname = o.str("nickname"),
             playerId = o.str("player_id"),
             createdAt = o.longVal("created_at"),
             isBlocked = o.optBoolean("is_blocked", false),
             blockedReason = o.str("blocked_reason"),
-            teams = teams
+            blockedUntil = o.longVal("blocked_until"),
+            teams = teams,
+            bans = bans
         )
     }
     return result

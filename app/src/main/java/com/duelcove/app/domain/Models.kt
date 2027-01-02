@@ -7,7 +7,8 @@ enum class TournamentStatus(val label: String) {
     QUALIFICATION("Квалификация"),
     QUALIFICATION_FINISHED("Квалификация завершена"),
     MAIN("Основной турнир"),
-    FINISHED("Завершён");
+    FINISHED("Завершён"),
+    CANCELLED("Отменён");
 
     companion object {
         fun parse(raw: String): TournamentStatus = when (raw) {
@@ -104,6 +105,15 @@ enum class NotificationType(val label: String) {
     FRIEND_REQUEST("Заявка в друзья"),
     FRIEND_ACCEPTED("Друзья"),
     FRIEND_DECLINED("Друзья"),
+    SUPPORT_NEW("Обращения"),
+    SUPPORT_REPLY("Поддержка"),
+    SUPPORT_STATUS("Поддержка"),
+    TEAM_MEMBER_LEFT("Команда"),
+    TEAM_DELETED("Команда"),
+    TEAM_CAPTAIN("Команда"),
+    TEAM_REMOVED("Команда"),
+    ACCOUNT_BLOCKED("Блокировка"),
+    ACCOUNT_UNBLOCKED("Блокировка"),
     SYSTEM("Система")
 }
 
@@ -113,10 +123,18 @@ enum class MessageKind { CHAT, SYSTEM }
 /** Роль отправителя сообщения в матч-комнате. */
 enum class MessageRole { CAPTAIN, ADMIN, SYSTEM }
 
-/** Статус обращения к администратору. */
+/** Статус обращения в поддержку. */
 enum class TicketStatus(val label: String) {
-    OPEN("Открыто"),
-    RESOLVED("Рассмотрено")
+    OPEN("Ожидание"),
+    IN_PROGRESS("Работаем над вашим вопросом"),
+    CLOSED("Закрыто");
+
+    companion object {
+        fun parse(raw: String): TicketStatus = when (raw) {
+            "RESOLVED" -> CLOSED
+            else -> entries.firstOrNull { it.name == raw } ?: OPEN
+        }
+    }
 }
 
 /** Счёт одной карты матча. */
@@ -128,7 +146,8 @@ data class UserProfile(
     val playerId: String,
     val registeredAt: Long,
     val userId: String = "",
-    val isAdmin: Boolean = false
+    val isAdmin: Boolean = false,
+    val statikCode: String = ""
 )
 
 /** Кодирование результатов карт в строку для хранения. */

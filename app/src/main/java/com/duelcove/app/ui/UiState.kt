@@ -6,6 +6,7 @@ import com.duelcove.app.data.db.BracketMatchEntity
 import com.duelcove.app.data.db.MatchMessageEntity
 import com.duelcove.app.data.db.TeamEntity
 import com.duelcove.app.data.db.TeamMemberEntity
+import com.duelcove.app.data.db.TicketMessageEntity
 import com.duelcove.app.data.db.TournamentEntity
 import com.duelcove.app.data.db.VetoActionEntity
 import com.duelcove.app.data.db.VetoSessionEntity
@@ -17,6 +18,7 @@ import com.duelcove.app.domain.FriendSearchResult
 import com.duelcove.app.domain.FriendUser
 import com.duelcove.app.domain.MatchOutcome
 import com.duelcove.app.domain.StatsCalculator
+import com.duelcove.app.domain.TicketStatus
 import com.duelcove.app.domain.TournamentStage
 import com.duelcove.app.domain.TournamentStatus
 import com.duelcove.app.domain.UserMatchRecord
@@ -77,6 +79,12 @@ data class MainUiState(
     val friendsBusy: Boolean get() = snapshot.friendsBusy
     val friendsMessage: String? get() = snapshot.friendsMessage
     val incomingFriendRequestCount: Int get() = snapshot.friendRequestsIncoming.size
+    val ticketMessages: List<TicketMessageEntity> get() = snapshot.ticketMessages
+    val activeTeams: List<TeamEntity> get() = snapshot.teams.filter { !it.isDeleted }
+    val blockedUsersCount: Int get() = adminUsers.count { it.isBlocked }
+    val openSupportCount: Int get() = snapshot.tickets.count { TicketStatus.parse(it.status) != TicketStatus.CLOSED }
+    val adminSupportUnread: Int get() = snapshot.tickets.sumOf { supportUnreadFor(it, true) }
+    val userSupportUnread: Int get() = snapshot.tickets.sumOf { supportUnreadFor(it, false) }
 }
 
 /** Преобразует сохранённые данные в состояние интерфейса. Чистая функция. */
@@ -205,7 +213,20 @@ fun MainUiState.ticketsOfTournament(tournamentId: Long): List<AdminTicketEntity>
         .sortedByDescending { it.createdAt }
 
 fun MainUiState.openTicketCount(): Int =
-    snapshot.tickets.count { it.status == "OPEN" }
+    snapshot.tickets.count { TicketStatus.parse(it.status) != TicketStatus.CLOSED }
+
+fun MainUiState.ticketMessagesOf(ticketId: Long): List<TicketMessageEntity> =
+    snapshot.ticketMessages.filter { it.ticketId == ticketId }
+        .sortedWith(compareBy({ it.createdAt }, { it.id }))
+
+/** Непрочитанные сообщения обращения для администратора (сообщения пользователя) или пользователя (ответы поддержки). */
+fun MainUiState.supportUnreadFor(ticket: AdminTicketEntity, viewerIsAdmin: Boolean): Int {
+    val otherRole = if (viewerIsAdmin) "USER" else "ADMIN"
+    return snapshot.ticketMessages.count { it.ticketId == ticket.id && it.senderRole == otherRole && !it.isRead }
+}
+
+fun MainUiState.supportLastMessage(ticket: AdminTicketEntity): TicketMessageEntity? =
+    snapshot.ticketMessages.filter { it.ticketId == ticket.id }.maxWithOrNull(compareBy({ it.createdAt }, { it.id }))
 
 /**
  * Может ли текущий пользователь действовать от имени команды матча.

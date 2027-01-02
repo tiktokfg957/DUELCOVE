@@ -907,6 +907,16 @@ private fun TournamentActionCard(
                     color = DcTextMute
                 )
             }
+
+            TournamentStatus.CANCELLED -> {
+                Text("Турнир отменён организатором", style = MaterialTheme.typography.titleMedium, color = DcRed)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Регистрация и матчи остановлены. История матчей и результатов сохранена.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextMute
+                )
+            }
         }
     }
 }

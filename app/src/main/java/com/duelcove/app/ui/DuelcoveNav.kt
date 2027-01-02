@@ -54,6 +54,7 @@ import com.duelcove.app.ui.screens.OnboardingScreen
 import com.duelcove.app.ui.screens.ProfileScreen
 import com.duelcove.app.ui.screens.RatingScreen
 import com.duelcove.app.ui.screens.StatsScreen
+import com.duelcove.app.ui.screens.SupportScreen
 import com.duelcove.app.ui.screens.TeamDetailScreen
 import com.duelcove.app.ui.screens.TeamsScreen
 import com.duelcove.app.ui.screens.TournamentDetailScreen
@@ -258,6 +259,7 @@ private fun MainScaffold(state: MainUiState, viewModel: MainViewModel) {
             composable("achievements") { AchievementsScreen(state, nav) }
             composable("notifications") { NotificationsScreen(state, viewModel, nav) }
             composable("friends") { FriendsScreen(state, viewModel, nav) }
+            composable("support") { SupportScreen(state, viewModel, nav) }
             composable("stats") { StatsScreen(state, nav) }
         }
     }
