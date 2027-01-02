@@ -278,6 +278,36 @@ class SupabaseService(private val config: SupabaseConfig) {
         return runCatching { JSONArray(body) }.getOrElse { JSONArray() }
     }
 
+    /** Загружает аватар в публичный бакет avatars (папка = UUID пользователя) и возвращает URL. */
+    suspend fun uploadAvatar(token: String, objectName: String, bytes: ByteArray): String {
+        val path = objectName.replace(Regex("[^A-Za-z0-9._/-]"), "_")
+        val request = Request.Builder()
+            .url("${config.baseUrl}/storage/v1/object/avatars/$path")
+            .header("apikey", config.anonKey)
+            .header("Authorization", "Bearer $token")
+            .header("x-upsert", "true")
+            .header("Content-Type", "image/jpeg")
+            .post(bytes.toRequestBody(jpegType))
+            .build()
+        execute(request)
+        return "${config.baseUrl}/storage/v1/object/public/avatars/$path"
+    }
+
+    /** Удаляет файл из публичного бакета avatars (только свою папку). */
+    suspend fun deleteAvatar(token: String, path: String) {
+        val clean = path.replace(Regex("[^A-Za-z0-9._/-]"), "_")
+        if (clean.isBlank()) return
+        runCatching {
+            val request = Request.Builder()
+                .url("${config.baseUrl}/storage/v1/object/avatars/$clean")
+                .header("apikey", config.anonKey)
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            executeRaw(request)
+        }
+    }
+
     /** Загружает скриншот результата в публичный бакет match-proofs и возвращает URL. */
     suspend fun uploadProof(token: String, objectName: String, bytes: ByteArray): String {
         val path = objectName.replace(Regex("[^A-Za-z0-9._-]"), "_")

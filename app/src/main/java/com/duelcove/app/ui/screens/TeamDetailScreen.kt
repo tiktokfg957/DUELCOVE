@@ -50,7 +50,8 @@ import com.duelcove.app.ui.DcTextField
 import com.duelcove.app.ui.EmptyState
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
-import com.duelcove.app.ui.MonogramAvatar
+import com.duelcove.app.ui.BadgeIcon
+import com.duelcove.app.ui.UserAvatar
 import com.duelcove.app.ui.SectionHeader
 import com.duelcove.app.ui.StatTile
 import com.duelcove.app.ui.TeamEmblem
@@ -280,7 +281,7 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                                 .padding(horizontal = 6.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MonogramAvatar(name = member.name, size = 38.dp, highlighted = member.isUser)
+                            UserAvatar(name = member.name, avatarUrl = state.avatarUrlOf(member.userId), size = 38.dp, highlighted = member.isUser)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -291,6 +292,11 @@ fun TeamDetailScreen(teamId: Long, state: MainUiState, viewModel: MainViewModel,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val badgeKey = state.badgeKeyOf(member.userId)
+                                    if (badgeKey.isNotBlank()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        BadgeIcon(key = badgeKey, size = 16.dp)
+                                    }
                                     if (member.isCaptain) {
                                         Spacer(Modifier.width(6.dp))
                                         Icon(

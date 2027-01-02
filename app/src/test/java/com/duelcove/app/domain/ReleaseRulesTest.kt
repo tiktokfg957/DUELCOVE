@@ -109,10 +109,10 @@ class ReleaseRulesTest {
     }
 
     @Test
-    fun adminHasEightSections() {
-        assertEquals(8, AdminSection.entries.size)
+    fun adminHasNineSections() {
+        assertEquals(9, AdminSection.entries.size)
         assertEquals(
-            listOf("Обзор", "Турниры", "Команды", "Пользователи", "Обращения", "Блокировки", "Журнал", "Настройки"),
+            listOf("Обзор", "Турниры", "Команды", "Пользователи", "Обращения", "Блокировки", "Галочки и статусы", "Журнал", "Настройки"),
             AdminSection.entries.map { it.label }
         )
     }

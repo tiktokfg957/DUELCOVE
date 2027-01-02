@@ -45,6 +45,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repository.loginWithNickname(nickname, password, remember) }
     }
 
+    // Аватар
+    fun uploadAvatar(uri: String) {
+        viewModelScope.launch { repository.uploadAvatar(uri) }
+    }
+
+    fun clearAvatar() {
+        viewModelScope.launch { repository.clearAvatar() }
+    }
+
+    // Контент-мейкеры и галочки
+    fun applyCreatorStatus(platform: String, subscribers: Long) {
+        viewModelScope.launch { repository.applyCreatorStatus(platform, subscribers) }
+    }
+
+    fun adminSearchUser(query: String) {
+        viewModelScope.launch { repository.adminSearchUser(query) }
+    }
+
+    fun clearAdminSearch() {
+        repository.clearAdminSearch()
+    }
+
+    fun adminSetCreatorStatus(userId: String, platform: String, status: String, subscribers: Long) {
+        viewModelScope.launch { repository.adminSetCreatorStatus(userId, platform, status, subscribers) }
+    }
+
+    fun adminClearCreatorStatus(userId: String) {
+        viewModelScope.launch { repository.adminClearCreatorStatus(userId) }
+    }
+
+    fun adminSetTeamBadge(userId: String, badge: String) {
+        viewModelScope.launch { repository.adminSetTeamBadge(userId, badge) }
+    }
+
+    fun adminClearTeamBadge(userId: String) {
+        viewModelScope.launch { repository.adminClearTeamBadge(userId) }
+    }
+
+    fun adminReviewApplication(appId: Long, approve: Boolean, status: String = "") {
+        viewModelScope.launch { repository.adminReviewApplication(appId, approve, status) }
+    }
+
     // Друзья
     fun searchFriend(playerId: String) {
         viewModelScope.launch { repository.searchFriend(playerId) }

@@ -1,7 +1,10 @@
 package com.duelcove.app.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import java.io.ByteArrayOutputStream
 import androidx.room.withTransaction
 import com.duelcove.app.BuildConfig
 import com.duelcove.app.data.db.AchievementDao
@@ -104,7 +107,42 @@ data class AdminUserInfo(
     val blockedReason: String,
     val blockedUntil: Long = 0,
     val teams: List<AdminUserTeam>,
-    val bans: List<AdminBanEntry> = emptyList()
+    val bans: List<AdminBanEntry> = emptyList(),
+    val avatarUrl: String = "",
+    val creatorStatus: String = "NONE",
+    val creatorBadgeColor: String = "",
+    val teamBadge: String = "NONE"
+)
+
+/** Публичные данные профиля для показа аватара и галочек у ника. */
+data class PublicProfile(
+    val userId: String,
+    val nickname: String = "",
+    val playerId: String = "",
+    val avatarUrl: String = "",
+    val creatorStatus: String = "NONE",
+    val creatorBadgeColor: String = "",
+    val teamBadge: String = "NONE"
+)
+
+data class StoreItem(
+    val id: Long,
+    val category: String,
+    val name: String,
+    val description: String,
+    val price: String,
+    val imageUrl: String,
+    val sortOrder: Int
+)
+
+data class CreatorApplication(
+    val id: Long,
+    val userId: String,
+    val platform: String,
+    val subscriberCount: Long,
+    val status: String,
+    val appliedAt: Long,
+    val adminNotes: String
 )
 
 data class AdminLogEntry(
@@ -149,7 +187,11 @@ private data class AdminData(
     val isAdmin: Boolean = false,
     val adminName: String = "",
     val users: List<AdminUserInfo> = emptyList(),
-    val log: List<AdminLogEntry> = emptyList()
+    val log: List<AdminLogEntry> = emptyList(),
+    val foundUser: AdminUserInfo? = null,
+    val publicProfiles: Map<String, PublicProfile> = emptyMap(),
+    val storeItems: List<StoreItem> = emptyList(),
+    val creatorApplications: List<CreatorApplication> = emptyList()
 )
 
 data class AppSnapshot(
@@ -179,6 +221,10 @@ data class AppSnapshot(
     val adminName: String = "",
     val adminUsers: List<AdminUserInfo> = emptyList(),
     val adminLog: List<AdminLogEntry> = emptyList(),
+    val adminFoundUser: AdminUserInfo? = null,
+    val publicProfiles: Map<String, PublicProfile> = emptyMap(),
+    val storeItems: List<StoreItem> = emptyList(),
+    val creatorApplications: List<CreatorApplication> = emptyList(),
     val authReady: Boolean = false,
     val loggedIn: Boolean = false,
     val adminSessionActive: Boolean = false,
@@ -352,6 +398,10 @@ class DuelcoveRepository(
             adminName = adm.adminName,
             adminUsers = adm.users,
             adminLog = adm.log,
+            adminFoundUser = adm.foundUser,
+            publicProfiles = adm.publicProfiles,
+            storeItems = adm.storeItems,
+            creatorApplications = adm.creatorApplications,
             authReady = auth.authReady,
             loggedIn = loggedIn,
             adminSessionActive = auth.adminSessionActive,
@@ -699,7 +749,8 @@ class DuelcoveRepository(
                     registeredAt = me.longVal("created_at", localProfile?.registeredAt ?: System.currentTimeMillis()),
                     userId = me.optString("user_id", localProfile?.userId ?: session?.userId.orEmpty()),
                     isAdmin = false,
-                    statikCode = me.str("statik_code").ifBlank { localProfile?.statikCode.orEmpty() }
+                    statikCode = me.str("statik_code").ifBlank { localProfile?.statikCode.orEmpty() },
+                    avatarUrl = me.str("avatar_url")
                 )
                 if (serverProfile != localProfile) profileStore.save(serverProfile)
             }
@@ -717,11 +768,55 @@ class DuelcoveRepository(
         val ticketMessages = root.optJSONArray("ticket_messages") ?: JSONArray()
         val notifications = root.optJSONArray("notifications") ?: JSONArray()
 
-        adminData.value = AdminData(
+        val publicArray = root.optJSONArray("profiles_public") ?: JSONArray()
+        val publicProfiles = LinkedHashMap<String, PublicProfile>()
+        for (i in 0 until publicArray.length()) {
+            val o = publicArray.optJSONObject(i) ?: continue
+            val pp = PublicProfile(
+                userId = o.str("user_id"),
+                nickname = o.str("nickname"),
+                playerId = o.str("player_id"),
+                avatarUrl = o.str("avatar_url"),
+                creatorStatus = o.str("creator_status", "NONE"),
+                creatorBadgeColor = o.str("creator_badge_color"),
+                teamBadge = o.str("team_badge", "NONE")
+            )
+            if (pp.userId.isNotBlank()) publicProfiles[pp.userId] = pp
+        }
+        val storeArray = root.optJSONArray("store_items") ?: JSONArray()
+        val storeItems = (0 until storeArray.length()).mapNotNull { i ->
+            val o = storeArray.optJSONObject(i) ?: return@mapNotNull null
+            StoreItem(
+                id = o.longVal("id"),
+                category = o.str("category"),
+                name = o.str("name"),
+                description = o.str("description"),
+                price = o.str("price"),
+                imageUrl = o.str("image_url"),
+                sortOrder = o.intVal("sort_order")
+            )
+        }
+        val appArray = root.optJSONArray("creator_applications") ?: JSONArray()
+        val creatorApplications = (0 until appArray.length()).mapNotNull { i ->
+            val o = appArray.optJSONObject(i) ?: return@mapNotNull null
+            CreatorApplication(
+                id = o.longVal("id"),
+                userId = o.str("user_id"),
+                platform = o.str("platform"),
+                subscriberCount = o.longVal("subscriber_count"),
+                status = o.str("status"),
+                appliedAt = o.longVal("applied_at"),
+                adminNotes = o.str("admin_notes")
+            )
+        }
+        adminData.value = adminData.value.copy(
             isAdmin = root.optBoolean("is_admin", false),
             adminName = root.str("admin_name"),
             users = parseAdminUsers(root.optJSONArray("admin_users")),
-            log = parseAdminLog(root.optJSONArray("admin_log"))
+            log = parseAdminLog(root.optJSONArray("admin_log")),
+            publicProfiles = publicProfiles,
+            storeItems = storeItems,
+            creatorApplications = creatorApplications
         )
         val userId = session?.userId ?: localProfile?.userId.orEmpty()
         val teamEntities = (0 until teams.length()).mapNotNull { i -> teams.optJSONObject(i)?.let { parseTeam(it) } }
@@ -916,6 +1011,179 @@ class DuelcoveRepository(
             return
         }
         profileStore.save(current.copy(nickname = cleanNick, playerId = cleanId))
+    }
+
+    // ---------------------------------------------------------------- Аватар
+
+    suspend fun uploadAvatar(uriString: String) {
+        if (!online.configured) { updateAuth { it.copy(userMessage = "Аватар доступен только в онлайн-режиме") }; return }
+        val s = ensureOnlineSession()
+        if (s == null || s.isAdminSession) { updateAuth { it.copy(userMessage = "Требуется вход игрока") }; return }
+        try {
+            val uri = Uri.parse(uriString)
+            val original = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: throw OnlineException("Не удалось прочитать изображение")
+            val maxSide = 512
+            val scale = minOf(1.0, maxSide.toDouble() / maxOf(original.width, original.height).coerceAtLeast(1))
+            val width = (original.width * scale).toInt().coerceAtLeast(1)
+            val height = (original.height * scale).toInt().coerceAtLeast(1)
+            val scaled = if (scale < 1.0) Bitmap.createScaledBitmap(original, width, height, true) else original
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            val bytes = out.toByteArray()
+            if (bytes.size > 2097152) throw OnlineException("Файл слишком большой: максимум 2 МБ")
+            val objectName = "${s.userId}/avatar_${System.currentTimeMillis()}.jpg"
+            val oldUrl = profileStore.profile.first()?.avatarUrl.orEmpty()
+            val url = online.uploadAvatar(s.accessToken, objectName, bytes)
+            val result = runOnlineRpc(
+                "dc_avatar_set",
+                JSONObject()
+                    .put("p_url", url)
+                    .put("p_file_name", objectName)
+                    .put("p_file_size", bytes.size)
+                    .put("p_width", width)
+                    .put("p_height", height),
+                refresh = false
+            )
+            if (result.isFailure) throw OnlineException(result.exceptionOrNull()?.message ?: "Не удалось сохранить аватар")
+            profileStore.profile.first()?.let { profileStore.save(it.copy(avatarUrl = url)) }
+            if (oldUrl.isNotBlank() && oldUrl != url) {
+                val marker = "/storage/v1/object/public/avatars/"
+                val oldPath = oldUrl.substringAfter(marker, "")
+                if (oldPath.startsWith("${s.userId}/")) online.deleteAvatar(s.accessToken, oldPath)
+            }
+            refreshOnline()
+            updateAuth { it.copy(userMessage = "Аватар обновлён") }
+        } catch (e: Exception) {
+            updateAuth { it.copy(userMessage = e.message ?: "Не удалось загрузить аватар") }
+        }
+    }
+
+    suspend fun clearAvatar() {
+        if (!online.configured) {
+            profileStore.profile.first()?.let { profileStore.save(it.copy(avatarUrl = "")) }
+            return
+        }
+        val s = ensureOnlineSession()
+        val oldUrl = profileStore.profile.first()?.avatarUrl.orEmpty()
+        val result = runOnlineRpc("dc_avatar_clear", JSONObject())
+        if (result.isSuccess) {
+            if (s != null && oldUrl.isNotBlank()) {
+                val oldPath = oldUrl.substringAfter("/storage/v1/object/public/avatars/", "")
+                if (oldPath.startsWith("${s.userId}/")) online.deleteAvatar(s.accessToken, oldPath)
+            }
+            profileStore.profile.first()?.let { profileStore.save(it.copy(avatarUrl = "")) }
+            updateAuth { it.copy(userMessage = "Аватар удалён") }
+        } else {
+            updateAuth { it.copy(userMessage = result.exceptionOrNull()?.message ?: "Не удалось удалить аватар") }
+        }
+    }
+
+    // ---------------------------------------------------------------- Контент-мейкеры и галочки
+
+    suspend fun applyCreatorStatus(platform: String, subscribers: Long) {
+        if (!online.configured) { updateAuth { it.copy(userMessage = "Заявки доступны только в онлайн-режиме") }; return }
+        val result = runOnlineRpc(
+            "dc_apply_creator_status",
+            JSONObject().put("p_platform", platform).put("p_subscriber_count", subscribers)
+        )
+        updateAuth {
+            it.copy(
+                userMessage = if (result.isSuccess) "Заявка отправлена на проверку администрации"
+                else (result.exceptionOrNull()?.message ?: "Не удалось отправить заявку")
+            )
+        }
+    }
+
+    suspend fun adminSearchUser(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            adminData.value = adminData.value.copy(foundUser = null)
+            updateAuth { it.copy(userMessage = "Введите STATIK или Standoff 2 ID") }
+            return
+        }
+        try {
+            val s = ensureOnlineSession() ?: throw OnlineException("Войдите как администратор")
+            val raw = online.rpc("dc_find_user_by_statik_or_pid", JSONObject().put("p_search", clean), s.accessToken)
+            val o = SupabaseService.parseObject(raw)
+            if (o == null || o.optString("user_id").isBlank()) {
+                adminData.value = adminData.value.copy(foundUser = null)
+                updateAuth { it.copy(userMessage = "Пользователь не найден") }
+            } else {
+                adminData.value = adminData.value.copy(
+                    foundUser = AdminUserInfo(
+                        userId = o.str("user_id"),
+                        statik = o.longVal("statik"),
+                        statikCode = o.str("statik_code"),
+                        nickname = o.str("nickname"),
+                        playerId = o.str("player_id"),
+                        createdAt = 0,
+                        isBlocked = o.optBoolean("is_blocked", false),
+                        blockedReason = "",
+                        teams = emptyList(),
+                        bans = emptyList(),
+                        avatarUrl = o.str("avatar_url"),
+                        creatorStatus = o.str("creator_status", "NONE"),
+                        creatorBadgeColor = o.str("creator_badge_color"),
+                        teamBadge = o.str("team_badge", "NONE")
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            failOnline(e)
+            updateAuth { it.copy(userMessage = e.message ?: "Не удалось выполнить поиск") }
+        }
+    }
+
+    fun clearAdminSearch() {
+        adminData.value = adminData.value.copy(foundUser = null)
+    }
+
+    private suspend fun runAdminBadgeRpc(name: String, params: JSONObject, okText: String) {
+        val result = runOnlineRpc(name, params)
+        updateAuth {
+            it.copy(userMessage = if (result.isSuccess) okText else (result.exceptionOrNull()?.message ?: "Не удалось выполнить операцию"))
+        }
+        if (result.isSuccess) adminData.value = adminData.value.copy(foundUser = null)
+    }
+
+    suspend fun adminSetCreatorStatus(userId: String, platform: String, status: String, subscribers: Long) {
+        runAdminBadgeRpc(
+            "dc_admin_set_creator_status",
+            JSONObject().put("p_user_id", userId).put("p_platform", platform)
+                .put("p_status", status).put("p_subscriber_count", subscribers),
+            "Статус создателя назначен"
+        )
+    }
+
+    suspend fun adminClearCreatorStatus(userId: String) {
+        runAdminBadgeRpc(
+            "dc_admin_clear_creator_status",
+            JSONObject().put("p_user_id", userId),
+            "Статус создателя снят"
+        )
+    }
+
+    suspend fun adminSetTeamBadge(userId: String, badge: String) {
+        runAdminBadgeRpc(
+            "dc_admin_set_team_badge",
+            JSONObject().put("p_user_id", userId).put("p_badge_type", badge),
+            "Статус Team DUELCOVE назначен"
+        )
+    }
+
+    suspend fun adminClearTeamBadge(userId: String) {
+        runAdminBadgeRpc(
+            "dc_admin_clear_team_badge",
+            JSONObject().put("p_user_id", userId),
+            "Статус Team DUELCOVE снят"
+        )
+    }
+
+    suspend fun adminReviewApplication(appId: Long, approve: Boolean, status: String = "") {
+        val params = JSONObject().put("p_app_id", appId).put("p_approve", approve).put("p_notes", "")
+        if (approve && status.isNotBlank()) params.put("p_status", status)
+        runAdminBadgeRpc("dc_admin_review_creator_application", params, if (approve) "Заявка одобрена" else "Заявка отклонена")
     }
 
     // ---------------------------------------------------------------- Команды
@@ -3197,7 +3465,11 @@ private fun parseAdminUsers(array: JSONArray?): List<AdminUserInfo> {
             blockedReason = o.str("blocked_reason"),
             blockedUntil = o.longVal("blocked_until"),
             teams = teams,
-            bans = bans
+            bans = bans,
+            avatarUrl = o.str("avatar_url"),
+            creatorStatus = o.str("creator_status", "NONE"),
+            creatorBadgeColor = o.str("creator_badge_color"),
+            teamBadge = o.str("team_badge", "NONE")
         )
     }
     return result

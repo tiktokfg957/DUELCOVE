@@ -147,7 +147,8 @@ data class UserProfile(
     val registeredAt: Long,
     val userId: String = "",
     val isAdmin: Boolean = false,
-    val statikCode: String = ""
+    val statikCode: String = "",
+    val avatarUrl: String = ""
 )
 
 /** Кодирование результатов карт в строку для хранения. */

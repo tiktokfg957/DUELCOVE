@@ -84,6 +84,7 @@ class ProfileStore(private val context: Context) {
     private val keyUserId = stringPreferencesKey("user_id")
     private val keyIsAdmin = booleanPreferencesKey("is_admin")
     private val keyStatikCode = stringPreferencesKey("statik_code")
+    private val keyAvatarUrl = stringPreferencesKey("avatar_url")
 
     private val keyAccessToken = stringPreferencesKey("auth_access_token_enc")
     private val keyRefreshToken = stringPreferencesKey("auth_refresh_token_enc")
@@ -111,7 +112,8 @@ class ProfileStore(private val context: Context) {
                 registeredAt = registeredAt,
                 userId = userId,
                 isAdmin = isAdmin,
-                statikCode = prefs[keyStatikCode].orEmpty()
+                statikCode = prefs[keyStatikCode].orEmpty(),
+                avatarUrl = prefs[keyAvatarUrl].orEmpty()
             )
         }
     }
@@ -139,6 +141,7 @@ class ProfileStore(private val context: Context) {
             prefs[keyUserId] = profile.userId
             prefs[keyIsAdmin] = profile.isAdmin
             prefs[keyStatikCode] = profile.statikCode
+            prefs[keyAvatarUrl] = profile.avatarUrl
         }
     }
 
@@ -150,6 +153,7 @@ class ProfileStore(private val context: Context) {
             prefs.remove(keyUserId)
             prefs.remove(keyIsAdmin)
             prefs.remove(keyStatikCode)
+            prefs.remove(keyAvatarUrl)
         }
     }
 

@@ -64,6 +64,32 @@ data class MainUiState(
     val adminName: String get() = snapshot.adminName
     val adminUsers: List<com.duelcove.app.data.AdminUserInfo> get() = snapshot.adminUsers
     val adminLog: List<com.duelcove.app.data.AdminLogEntry> get() = snapshot.adminLog
+    val adminFoundUser: com.duelcove.app.data.AdminUserInfo? get() = snapshot.adminFoundUser
+    val publicProfiles: Map<String, com.duelcove.app.data.PublicProfile> get() = snapshot.publicProfiles
+    val storeItems: List<com.duelcove.app.data.StoreItem> get() = snapshot.storeItems
+    val creatorApplications: List<com.duelcove.app.data.CreatorApplication> get() = snapshot.creatorApplications
+
+    /** Ключ цвета галочки пользователя: purple/red/gold/pink/green/blue или пустая строка. */
+    fun badgeKeyOf(userId: String?): String {
+        if (userId.isNullOrBlank()) return ""
+        val p = snapshot.publicProfiles[userId] ?: return ""
+        if (p.creatorBadgeColor.isNotBlank()) return p.creatorBadgeColor
+        return when {
+            p.creatorStatus == "RISING" -> "purple"
+            p.creatorStatus == "VERIFIED" -> "red"
+            p.creatorStatus == "ELITE" -> "gold"
+            p.teamBadge == "MODERATOR" -> "pink"
+            p.teamBadge == "TESTER" -> "green"
+            p.teamBadge == "CREATOR" -> "blue"
+            else -> ""
+        }
+    }
+
+    fun avatarUrlOf(userId: String?): String {
+        if (userId.isNullOrBlank()) return ""
+        if (userId == snapshot.profile?.userId) return snapshot.profile?.avatarUrl.orEmpty()
+        return snapshot.publicProfiles[userId]?.avatarUrl.orEmpty()
+    }
     val authReady: Boolean get() = snapshot.authReady
     val loggedIn: Boolean get() = if (onlineConfigured) snapshot.loggedIn else snapshot.profile != null
     val adminSessionActive: Boolean get() = snapshot.adminSessionActive

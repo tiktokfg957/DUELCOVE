@@ -45,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.duelcove.app.ui.screens.AchievementsScreen
 import com.duelcove.app.ui.screens.AdminScreen
+import com.duelcove.app.ui.screens.ContentCreatorsScreen
 import com.duelcove.app.ui.screens.AuthFlowScreen
 import com.duelcove.app.ui.screens.FriendsScreen
 import com.duelcove.app.ui.screens.HomeScreen
@@ -54,6 +55,7 @@ import com.duelcove.app.ui.screens.OnboardingScreen
 import com.duelcove.app.ui.screens.ProfileScreen
 import com.duelcove.app.ui.screens.RatingScreen
 import com.duelcove.app.ui.screens.StatsScreen
+import com.duelcove.app.ui.screens.StoreScreen
 import com.duelcove.app.ui.screens.SupportScreen
 import com.duelcove.app.ui.screens.TeamDetailScreen
 import com.duelcove.app.ui.screens.TeamsScreen
@@ -261,6 +263,8 @@ private fun MainScaffold(state: MainUiState, viewModel: MainViewModel) {
             composable("friends") { FriendsScreen(state, viewModel, nav) }
             composable("support") { SupportScreen(state, viewModel, nav) }
             composable("stats") { StatsScreen(state, nav) }
+            composable("store") { StoreScreen(state, viewModel, nav) }
+            composable("contentcreators") { ContentCreatorsScreen(state, viewModel, nav) }
         }
     }
 }

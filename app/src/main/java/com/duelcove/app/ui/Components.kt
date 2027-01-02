@@ -1,6 +1,20 @@
 package com.duelcove.app.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URL
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +73,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.duelcove.app.R
 import com.duelcove.app.domain.AchievementId
 import com.duelcove.app.domain.GameFormat
 import com.duelcove.app.domain.MatchStatus
@@ -381,6 +396,58 @@ fun MonogramAvatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier
             fontWeight = FontWeight.Black,
             fontSize = (size.value * 0.42f).sp
         )
+    }
+}
+
+/** Настоящая графическая галочка (VectorDrawable) цвета статуса. */
+@Composable
+fun BadgeIcon(key: String, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    val res = when (key) {
+        "purple", "RISING" -> R.drawable.checkbox_purple
+        "red", "VERIFIED" -> R.drawable.checkbox_red
+        "gold", "ELITE" -> R.drawable.checkbox_gold
+        "pink", "MODERATOR" -> R.drawable.checkbox_pink
+        "green", "TESTER" -> R.drawable.checkbox_green
+        "blue", "CREATOR" -> R.drawable.checkbox_blue
+        else -> return
+    }
+    Image(
+        painter = painterResource(id = res),
+        contentDescription = "Галочка статуса",
+        modifier = modifier.size(size)
+    )
+}
+
+/** Аватар пользователя: фото из Supabase Storage или монограмма, если фото нет. */
+@Composable
+fun UserAvatar(
+    name: String,
+    avatarUrl: String,
+    size: Dp = 44.dp,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false
+) {
+    var bitmap by remember(avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(avatarUrl) {
+        bitmap = if (avatarUrl.isBlank()) null else withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = URL(avatarUrl).openConnection()
+                conn.connectTimeout = 5000
+                conn.readTimeout = 8000
+                conn.getInputStream().use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+            }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image != null) {
+        Image(
+            bitmap = image,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.size(size).clip(CircleShape)
+        )
+    } else {
+        MonogramAvatar(name = name, size = size, modifier = modifier, highlighted = highlighted)
     }
 }
 

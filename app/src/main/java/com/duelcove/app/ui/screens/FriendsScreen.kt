@@ -44,7 +44,9 @@ import com.duelcove.app.ui.DcTextField
 import com.duelcove.app.ui.EmptyState
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
+import com.duelcove.app.ui.BadgeIcon
 import com.duelcove.app.ui.MonogramAvatar
+import com.duelcove.app.ui.UserAvatar
 import com.duelcove.app.ui.SectionHeader
 import com.duelcove.app.ui.SyncNote
 import com.duelcove.app.ui.theme.DcGreen
@@ -133,6 +135,8 @@ fun FriendsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                     SearchResultCard(
                         result = result,
                         busy = state.friendsBusy,
+                        badgeKey = state.badgeKeyOf(result.userId),
+                        avatarUrl = state.avatarUrlOf(result.userId),
                         onAdd = { viewModel.sendFriendRequest(result.playerId) }
                     )
                 }
@@ -213,6 +217,8 @@ fun FriendsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                 FriendCard(
                     friend = friend,
                     busy = state.friendsBusy,
+                    badgeKey = state.badgeKeyOf(friend.userId),
+                    avatarUrl = state.avatarUrlOf(friend.userId),
                     onProfile = { profileToShow = friend },
                     onRemove = { friendToRemove = friend }
                 )
@@ -227,9 +233,16 @@ fun FriendsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
             title = { Text("Профиль игрока", style = MaterialTheme.typography.titleLarge, color = DcText) },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    MonogramAvatar(name = friend.nickname, size = 72.dp, highlighted = true)
+                    UserAvatar(name = friend.nickname, avatarUrl = state.avatarUrlOf(friend.userId), size = 72.dp, highlighted = true)
                     Spacer(Modifier.height(10.dp))
-                    Text(friend.nickname, style = MaterialTheme.typography.titleLarge, color = DcText)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(friend.nickname, style = MaterialTheme.typography.titleLarge, color = DcText)
+                        val badgeKey = state.badgeKeyOf(friend.userId)
+                        if (badgeKey.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            BadgeIcon(key = badgeKey, size = 20.dp)
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Standoff 2 ID: ${friend.playerId}",
@@ -281,7 +294,7 @@ fun FriendsScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
 }
 
 @Composable
-private fun SearchResultCard(result: FriendSearchResult, busy: Boolean, onAdd: () -> Unit) {
+private fun SearchResultCard(result: FriendSearchResult, busy: Boolean, badgeKey: String, avatarUrl: String, onAdd: () -> Unit) {
     DcCard(modifier = Modifier.fillMaxWidth(), color = DcSurfaceHigh) {
         if (!result.found) {
             Text(
@@ -298,10 +311,16 @@ private fun SearchResultCard(result: FriendSearchResult, busy: Boolean, onAdd: (
             return@DcCard
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MonogramAvatar(name = result.nickname, size = 52.dp, highlighted = true)
+            UserAvatar(name = result.nickname, avatarUrl = avatarUrl, size = 52.dp, highlighted = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(result.nickname, style = MaterialTheme.typography.titleMedium, color = DcText)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(result.nickname, style = MaterialTheme.typography.titleMedium, color = DcText)
+                    if (badgeKey.isNotBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        BadgeIcon(key = badgeKey, size = 18.dp)
+                    }
+                }
                 Text(
                     "Standoff 2 ID: ${result.playerId}",
                     style = MaterialTheme.typography.bodySmall,
@@ -419,6 +438,8 @@ private fun OutgoingRequestCard(request: FriendRequest) {
 private fun FriendCard(
     friend: FriendUser,
     busy: Boolean,
+    badgeKey: String,
+    avatarUrl: String,
     onProfile: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -428,10 +449,16 @@ private fun FriendCard(
             .padding(horizontal = 20.dp, vertical = 4.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MonogramAvatar(name = friend.nickname, size = 46.dp, highlighted = true)
+            UserAvatar(name = friend.nickname, avatarUrl = avatarUrl, size = 46.dp, highlighted = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(friend.nickname, style = MaterialTheme.typography.titleSmall, color = DcText)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(friend.nickname, style = MaterialTheme.typography.titleSmall, color = DcText)
+                    if (badgeKey.isNotBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        BadgeIcon(key = badgeKey, size = 16.dp)
+                    }
+                }
                 Text(
                     "Standoff 2 ID: ${friend.playerId}",
                     style = MaterialTheme.typography.bodySmall,

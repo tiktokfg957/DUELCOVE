@@ -52,6 +52,7 @@ import com.duelcove.app.domain.Statik
 import com.duelcove.app.domain.TicketStatus
 import com.duelcove.app.domain.TournamentStage
 import com.duelcove.app.domain.TournamentStatus
+import com.duelcove.app.ui.BadgeIcon
 import com.duelcove.app.ui.DcCard
 import com.duelcove.app.ui.DcChip
 import com.duelcove.app.ui.DcHeader
@@ -102,6 +103,9 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
     var userSearch by remember { mutableStateOf("") }
     var banSearch by remember { mutableStateOf("") }
     var ticketFilter by remember { mutableStateOf("ALL") }
+    var badgePlatform by remember { mutableStateOf("YOUTUBE") }
+    var badgeStatus by remember { mutableStateOf("RISING") }
+    var badgeSubscribers by remember { mutableStateOf("") }
 
     var selectedTournamentId by remember { mutableStateOf<Long?>(null) }
     var showCreateTournament by remember { mutableStateOf(false) }
@@ -551,6 +555,238 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
                 }
             }
 
+            AdminSection.BADGES -> {
+                item { SectionHeader(title = "Галочки и статусы") }
+                item {
+                    DcCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        color = DcSurfaceHigh
+                    ) {
+                        Text(
+                            text = "Управление галочками и статусами пользователей",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DcText
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Найдите пользователя по STATIK или Standoff 2 ID, чтобы назначить, изменить или снять статус. Все операции проверяются на сервере.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DcTextMute
+                        )
+                    }
+                }
+                item {
+                    DcCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Контент-мейкеры",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DcText
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Rising Creator (фиолетовая), Verified Creator (красная), Elite Creator (золотая)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DcTextDim
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Team DUELCOVE",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DcText
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Moderator (розовая), Tester (зелёная), Creator (синяя)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DcTextDim
+                        )
+                    }
+                }
+                item {
+                    DcCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        color = DcSurfaceHigh
+                    ) {
+                        Text(
+                            text = "Поиск пользователя для назначения галочки",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DcText
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DcTextField(
+                            value = userSearch,
+                            onValueChange = { userSearch = it },
+                            label = "STATIK или Standoff 2 ID",
+                            placeholder = "STATIK#000001 или 1234567890",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DcSecondaryButton(
+                            text = "Найти пользователя",
+                            onClick = { viewModel.adminSearchUser(userSearch) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                state.adminFoundUser?.let { found ->
+                    item {
+                        DcCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp),
+                            borderColor = DcRed.copy(alpha = 0.5f)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(found.nickname, style = MaterialTheme.typography.titleMedium, color = DcText)
+                                        if (found.creatorStatus != "NONE") {
+                                            Spacer(Modifier.width(6.dp))
+                                            BadgeIcon(key = if (found.creatorBadgeColor.isNotBlank()) found.creatorBadgeColor else found.creatorStatus, size = 18.dp)
+                                        }
+                                        if (found.teamBadge != "NONE") {
+                                            Spacer(Modifier.width(6.dp))
+                                            BadgeIcon(key = found.teamBadge, size = 18.dp)
+                                        }
+                                    }
+                                    Text(
+                                        "${found.statikCode.ifBlank { "STATIK#—" }} • ID: ${found.playerId}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DcTextDim
+                                    )
+                                    Text(
+                                        "Создатель: ${found.creatorStatus} • Team: ${found.teamBadge}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DcTextMute
+                                    )
+                                }
+                                DcSecondaryButton(text = "Сброс", onClick = { viewModel.clearAdminSearch() })
+                            }
+                        }
+                    }
+                    item {
+                        DcCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp),
+                            color = DcSurfaceHigh
+                        ) {
+                            Text("Назначить статус создателя", style = MaterialTheme.typography.titleSmall, color = DcText)
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("YOUTUBE", "TWITCH", "TIKTOK").forEach { p ->
+                                    DcChip(text = p, selected = badgePlatform == p, onClick = { badgePlatform = p })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("RISING" to "Rising", "VERIFIED" to "Verified", "ELITE" to "Elite").forEach { (st, label) ->
+                                    DcChip(text = label, selected = badgeStatus == st, onClick = { badgeStatus = st })
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            DcTextField(
+                                value = badgeSubscribers,
+                                onValueChange = { badgeSubscribers = it.filter { ch -> ch.isDigit() }.take(10) },
+                                label = "Подписчиков на выбранной платформе"
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            DcPrimaryButton(
+                                text = "Назначить статус создателя",
+                                onClick = {
+                                    viewModel.adminSetCreatorStatus(
+                                        found.userId, badgePlatform, badgeStatus,
+                                        badgeSubscribers.toLongOrNull() ?: 0L
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            DcSecondaryButton(
+                                text = "Снять статус создателя",
+                                contentColor = DcRed,
+                                onClick = { viewModel.adminClearCreatorStatus(found.userId) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    item {
+                        DcCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp),
+                            color = DcSurfaceHigh
+                        ) {
+                            Text("Статус Team DUELCOVE", style = MaterialTheme.typography.titleSmall, color = DcText)
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("MODERATOR" to "Moderator", "TESTER" to "Tester", "CREATOR" to "Creator").forEach { (b, label) ->
+                                    DcChip(text = label, selected = found.teamBadge == b, onClick = { viewModel.adminSetTeamBadge(found.userId, b) })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            DcSecondaryButton(
+                                text = "Снять бадж Team DUELCOVE",
+                                contentColor = DcRed,
+                                onClick = { viewModel.adminClearTeamBadge(found.userId) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+                val pendingApps = state.creatorApplications.filter { it.status == "PENDING" }
+                item { SectionHeader(title = "Заявки на статус создателя (${pendingApps.size})") }
+                if (pendingApps.isEmpty()) {
+                    item {
+                        DcCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                        ) {
+                            Text("Новых заявок нет.", style = MaterialTheme.typography.bodySmall, color = DcTextMute)
+                        }
+                    }
+                } else {
+                    items(pendingApps, key = { "creator-app-${it.id}" }) { app ->
+                        val nick = state.adminUsers.firstOrNull { it.userId == app.userId }?.nickname ?: app.userId
+                        DcCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                        ) {
+                            Text(nick, style = MaterialTheme.typography.titleSmall, color = DcText)
+                            Text(
+                                "${app.platform} • ${app.subscriberCount} подписчиков",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DcTextDim
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DcPrimaryButton(
+                                    text = "Одобрить",
+                                    onClick = { viewModel.adminReviewApplication(app.id, true) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                DcSecondaryButton(
+                                    text = "Отклонить",
+                                    contentColor = DcRed,
+                                    onClick = { viewModel.adminReviewApplication(app.id, false) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             AdminSection.LOG -> {
                 item { SectionHeader(title = "Журнал действий (${state.adminLog.size})") }
                 if (state.adminLog.isEmpty()) {
@@ -586,7 +822,7 @@ fun AdminScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostContro
                         Text("Учётная запись владельца", style = MaterialTheme.typography.titleMedium, color = DcText)
                         Spacer(Modifier.height(4.dp))
                         Text("Имя администратора: ${state.adminName.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall, color = DcTextDim)
-                        Text("Версия приложения: DUELCOVE 0.5.0", style = MaterialTheme.typography.bodySmall, color = DcTextDim)
+                        Text("Версия приложения: DUELCOVE 0.5.1", style = MaterialTheme.typography.bodySmall, color = DcTextDim)
                         Text("Права администратора проверяются сервером при каждом действии. Административная сессия не сохраняется на устройстве.", style = MaterialTheme.typography.bodySmall, color = DcTextMute)
                         Spacer(Modifier.height(10.dp))
                         DcSecondaryButton(

@@ -1,5 +1,9 @@
 package com.duelcove.app.ui.screens
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +33,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -41,6 +47,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,9 +66,10 @@ import com.duelcove.app.ui.DcTextField
 import com.duelcove.app.ui.SyncNote
 import com.duelcove.app.ui.MainUiState
 import com.duelcove.app.ui.MainViewModel
-import com.duelcove.app.ui.MonogramAvatar
+import com.duelcove.app.ui.BadgeIcon
 import com.duelcove.app.ui.SectionHeader
 import com.duelcove.app.ui.StatTile
+import com.duelcove.app.ui.UserAvatar
 import com.duelcove.app.ui.theme.DcAmber
 import com.duelcove.app.ui.theme.DcGreen
 import com.duelcove.app.ui.theme.DcRed
@@ -74,6 +84,11 @@ import com.duelcove.app.ui.theme.DcTextMute
 fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostController) {
     val profile = state.profile ?: return
     var showEdit by remember { mutableStateOf(false) }
+    var pendingAvatar by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingAvatar = uri.toString()
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -99,14 +114,21 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                 borderColor = DcRed.copy(alpha = 0.35f)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    MonogramAvatar(name = profile.nickname, size = 72.dp, highlighted = true)
+                    UserAvatar(name = profile.nickname, avatarUrl = profile.avatarUrl, size = 72.dp, highlighted = true)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            text = profile.nickname,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = DcText
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = profile.nickname,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = DcText
+                            )
+                            val badgeKey = state.badgeKeyOf(profile.userId)
+                            if (badgeKey.isNotBlank()) {
+                                Spacer(Modifier.width(6.dp))
+                                BadgeIcon(key = badgeKey, size = 20.dp)
+                            }
+                        }
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "ID игрока: ${profile.playerId}",
@@ -150,6 +172,23 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DcSecondaryButton(
+                        text = if (profile.avatarUrl.isBlank()) "Выбрать аватар" else "Заменить аватар",
+                        onClick = { avatarPicker.launch("image/*") },
+                        enabled = state.onlineConfigured,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (profile.avatarUrl.isNotBlank()) {
+                        DcSecondaryButton(
+                            text = "Удалить аватар",
+                            contentColor = DcRed,
+                            onClick = { viewModel.clearAvatar() },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = "В DUELCOVE с ${DateFormat.numericDate(profile.registeredAt)}. ID не подтверждается через Standoff 2: официальной интеграции пока нет.",
                     style = MaterialTheme.typography.bodySmall,
@@ -213,6 +252,18 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                     onClick = { nav.navigate("friends") }
                 )
                 MenuRow(
+                    icon = Icons.Rounded.ShoppingCart,
+                    title = "Магазин",
+                    subtitle = "Рамки, баннеры, никнеймы и услуги",
+                    onClick = { nav.navigate("store") }
+                )
+                MenuRow(
+                    icon = Icons.Rounded.Star,
+                    title = "DUELCOVE CONTENT CREATORS",
+                    subtitle = "Статусы создателей контента и команды",
+                    onClick = { nav.navigate("contentcreators") }
+                )
+                MenuRow(
                     icon = Icons.Rounded.SupportAgent,
                     title = "Поддержка",
                     subtitle = if (state.userSupportUnread > 0) "Новых ответов: ${state.userSupportUnread}" else "Мои обращения и связь с администрацией",
@@ -242,7 +293,7 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
 
         item {
             Text(
-                text = "DUELCOVE 0.5.0 • командные турниры Standoff 2",
+                text = "DUELCOVE 0.5.1 • командные турниры Standoff 2",
                 style = MaterialTheme.typography.bodySmall,
                 color = DcTextMute,
                 textAlign = TextAlign.Center,
@@ -251,6 +302,18 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             )
         }
+    }
+
+    pendingAvatar?.let { uriString ->
+        AvatarPreviewDialog(
+            uriString = uriString,
+            context = context,
+            onDismiss = { pendingAvatar = null },
+            onConfirm = {
+                viewModel.uploadAvatar(uriString)
+                pendingAvatar = null
+            }
+        )
     }
 
     if (showEdit) {
@@ -265,6 +328,55 @@ fun ProfileScreen(state: MainUiState, viewModel: MainViewModel, nav: NavHostCont
             }
         )
     }
+}
+
+@Composable
+private fun AvatarPreviewDialog(
+    uriString: String,
+    context: android.content.Context,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val bitmap = remember(uriString) {
+        runCatching {
+            context.contentResolver.openInputStream(android.net.Uri.parse(uriString))?.use {
+                BitmapFactory.decodeStream(it)
+            }
+        }.getOrNull()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DcSurface,
+        title = { Text("Предварительный просмотр аватара", style = MaterialTheme.typography.titleMedium, color = DcText) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Предпросмотр аватара",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(160.dp)
+                            .clip(CircleShape)
+                    )
+                } else {
+                    Text("Не удалось открыть изображение", color = DcRed, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Фото будет сжато до 512 px и загружено в профиль.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DcTextMute
+                )
+            }
+        },
+        confirmButton = {
+            DcPrimaryButton(text = "Загрузить", enabled = bitmap != null, onClick = onConfirm)
+        },
+        dismissButton = {
+            DcSecondaryButton(text = "Отмена", onClick = onDismiss)
+        }
+    )
 }
 
 @Composable

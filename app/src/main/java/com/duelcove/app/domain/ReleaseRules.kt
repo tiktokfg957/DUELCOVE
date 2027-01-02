@@ -67,6 +67,16 @@ enum class AdminSection(val label: String) {
     USERS("Пользователи"),
     SUPPORT("Обращения"),
     BANS("Блокировки"),
+    BADGES("Галочки и статусы"),
     LOG("Журнал"),
     SETTINGS("Настройки")
+}
+
+enum class CreatorBadge(val label: String, val colorHex: String, val drawableRes: String) {
+    RISING_CREATOR("Rising Creator", "#9C27B0", "checkbox_purple"),
+    VERIFIED_CREATOR("Verified Creator", "#FF3142", "checkbox_red"),
+    ELITE_CREATOR("Elite Creator", "#FFD700", "checkbox_gold"),
+    MODERATOR("Moderator", "#E91E63", "checkbox_pink"),
+    TESTER("Tester", "#4CAF50", "checkbox_green"),
+    CREATOR("Creator", "#2196F3", "checkbox_blue")
 }
