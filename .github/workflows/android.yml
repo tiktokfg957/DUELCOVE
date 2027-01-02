@@ -64,24 +64,24 @@ jobs:
       - name: Collect APKs
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/DUELCOVE-0.4.0-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk artifacts/DUELCOVE-0.4.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/DUELCOVE-0.5.0-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk artifacts/DUELCOVE-0.5.0.apk
           ls -la artifacts
-          test -s artifacts/DUELCOVE-0.4.0.apk
-          test -s artifacts/DUELCOVE-0.4.0-debug.apk
+          test -s artifacts/DUELCOVE-0.5.0.apk
+          test -s artifacts/DUELCOVE-0.5.0-debug.apk
 
       - name: Verify release APK metadata and signature
         run: |
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort | tail -1)
           AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 -type f | sort | tail -1)
-          "$APKSIGNER" verify --verbose --print-certs artifacts/DUELCOVE-0.4.0.apk
-          "$AAPT2" dump badging artifacts/DUELCOVE-0.4.0.apk | grep -E "package:|sdkVersion:|targetSdkVersion:|application-label:"
-          "$APKSIGNER" verify --verbose artifacts/DUELCOVE-0.4.0-debug.apk
+          "$APKSIGNER" verify --verbose --print-certs artifacts/DUELCOVE-0.5.0.apk
+          "$AAPT2" dump badging artifacts/DUELCOVE-0.5.0.apk | grep -E "package:|sdkVersion:|targetSdkVersion:|application-label:"
+          "$APKSIGNER" verify --verbose artifacts/DUELCOVE-0.5.0-debug.apk
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DUELCOVE-0.4.0-apk
+          name: DUELCOVE-0.5.0-apk
           path: artifacts/*.apk
           if-no-files-found: error
 
@@ -104,7 +104,7 @@ jobs:
       - name: Download APK artifacts
         uses: actions/download-artifact@v4
         with:
-          name: DUELCOVE-0.4.0-apk
+          name: DUELCOVE-0.5.0-apk
           path: artifacts
 
       - name: Create release and attach APKs
